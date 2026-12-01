@@ -855,30 +855,33 @@ export function LocationDetailModal({
 }
 
 interface DeleteLocationConfirmModalProps {
-  location: LocationInfo | null;
+  locations: LocationInfo[];
   ordersCount: number;
   inventoryCount: number;
   onClose: () => void;
-  onConfirmDelete: (locationId: LocationId) => void;
+  onConfirmDelete: (locationIds: LocationId[]) => void;
 }
 
 export function DeleteLocationConfirmModal({
-  location,
+  locations,
   ordersCount,
   inventoryCount,
   onClose,
   onConfirmDelete,
 }: DeleteLocationConfirmModalProps) {
   useEffect(() => {
-    if (!location) return;
+    if (locations.length === 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [location, onClose]);
+  }, [locations.length, onClose]);
 
-  if (!location) return null;
+  if (locations.length === 0) return null;
+
+  const isSingle = locations.length === 1;
+  const singleLoc = locations[0];
 
   return (
     <div
@@ -898,7 +901,7 @@ export function DeleteLocationConfirmModal({
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <AlertTriangle size={18} style={{ color: '#dc2626' }} />
             <h3 id="delete-location-title" className="rrm-card-title uppercase">
-              Delete Location Permanently
+              {isSingle ? 'Delete Location Permanently' : `Delete ${locations.length} Locations`}
             </h3>
           </div>
           <button type="button" onClick={onClose} className="rrm-btn-outline" style={{ padding: '4px 8px' }}>
@@ -908,8 +911,34 @@ export function DeleteLocationConfirmModal({
 
         <div className="rrm-card-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', fontSize: '0.82rem' }}>
           <p style={{ margin: 0, lineHeight: 1.5 }}>
-            Are you sure you want to permanently delete <strong>{location.name}</strong>?
+            {isSingle ? (
+              <>
+                Are you sure you want to permanently delete <strong>{singleLoc.name}</strong>?
+              </>
+            ) : (
+              <>
+                Are you sure you want to permanently delete <strong>{locations.length} selected locations</strong>?
+              </>
+            )}
           </p>
+          {!isSingle && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+              {locations.map((loc) => (
+                <span
+                  key={loc.id}
+                  style={{
+                    fontSize: '0.72rem',
+                    fontWeight: 600,
+                    padding: '2px 8px',
+                    backgroundColor: 'var(--muted)',
+                    border: '1px solid var(--border)',
+                  }}
+                >
+                  {loc.name}
+                </span>
+              ))}
+            </div>
+          )}
           <div
             style={{
               padding: '10px 12px',
@@ -920,7 +949,7 @@ export function DeleteLocationConfirmModal({
               lineHeight: 1.5,
             }}
           >
-            This will remove the location from Supabase (<code>public.locations</code>). Linked records currently tracked here:{' '}
+            This will remove {isSingle ? 'the location' : 'these locations'} from Supabase (<code>public.locations</code>). Linked records currently tracked:{' '}
             <strong style={{ color: 'var(--foreground)' }}>{ordersCount} orders</strong> and{' '}
             <strong style={{ color: 'var(--foreground)' }}>{inventoryCount} inventory SKUs</strong>.
           </div>
@@ -933,7 +962,7 @@ export function DeleteLocationConfirmModal({
           <button
             type="button"
             onClick={() => {
-              onConfirmDelete(location.id);
+              onConfirmDelete(locations.map((l) => l.id));
               onClose();
             }}
             style={{
@@ -949,7 +978,7 @@ export function DeleteLocationConfirmModal({
               cursor: 'pointer',
             }}
           >
-            <Trash2 size={14} /> Delete Location
+            <Trash2 size={14} /> {isSingle ? 'Delete Location' : `Delete ${locations.length} Locations`}
           </button>
         </div>
       </div>

@@ -314,6 +314,36 @@ export function App() {
     }
     triggerToast(`Deleted location${target ? `: ${target.name}` : ''}`);
   };
+
+  const handleDeleteMultipleLocations = async (locationIds: LocationId[]) => {
+    if (locationIds.length === 0) return;
+    const { error } = await supabase.from('locations').delete().in('id', locationIds);
+    if (error) {
+      console.error('Supabase bulk location delete error:', error);
+      triggerToast(`Failed to delete selected locations: ${error.message}`);
+      return;
+    }
+    setLocations(prev => prev.filter(l => !locationIds.includes(l.id)));
+    if (selectedLocation !== 'all' && locationIds.includes(selectedLocation)) {
+      setSelectedLocation('all');
+    }
+    triggerToast(`Deleted ${locationIds.length} location(s)`);
+  };
+
+  const handleBulkUpdateLocationStatus = async (locationIds: LocationId[], status: LocationInfo['status']) => {
+    if (locationIds.length === 0) return;
+    const { error } = await supabase
+      .from('locations')
+      .update({ status, updated_at: new Date().toISOString() })
+      .in('id', locationIds);
+    if (error) {
+      console.error('Supabase bulk location status error:', error);
+      triggerToast(`Failed to update status: ${error.message}`);
+      return;
+    }
+    setLocations(prev => prev.map(l => (locationIds.includes(l.id) ? { ...l, status } : l)));
+    triggerToast(`Marked ${locationIds.length} location(s) as ${status}`);
+  };
   const handleStockAdjustment = (amount: number, type: 'Restock' | 'Wastage / Dial-in', reason: string) => {
     if (!selectedItemForAction) return;
     const diff = type === 'Restock' ? amount : -amount;
@@ -641,6 +671,8 @@ export function App() {
               onAddLocation={handleCreateLocation}
               onUpdateLocation={handleUpdateLocation}
               onDeleteLocation={handleDeleteLocation}
+              onDeleteMultipleLocations={handleDeleteMultipleLocations}
+              onBulkUpdateLocationStatus={handleBulkUpdateLocationStatus}
               onAdjustInventoryItem={(item) => {
                 setSelectedItemForAction(item);
                 setShowAdjustModal(true);

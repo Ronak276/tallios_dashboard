@@ -47,6 +47,8 @@ interface TrucksPageProps {
   onAddLocation?: (location: LocationInfo) => void;
   onUpdateLocation?: (location: LocationInfo) => void;
   onDeleteLocation?: (locationId: LocationId) => void;
+  onDeleteMultipleLocations?: (locationIds: LocationId[]) => void;
+  onBulkUpdateLocationStatus?: (locationIds: LocationId[], status: LocationStatus) => void;
   onAdjustInventoryItem?: (item: InventoryItem) => void;
   onTransferInventoryItem?: (item: InventoryItem) => void;
 }
@@ -114,6 +116,8 @@ export function TrucksPage({
   onAddLocation,
   onUpdateLocation,
   onDeleteLocation,
+  onDeleteMultipleLocations,
+  onBulkUpdateLocationStatus,
   onAdjustInventoryItem,
   onTransferInventoryItem,
 }: TrucksPageProps) {
@@ -124,11 +128,12 @@ export function TrucksPage({
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 20;
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<LocationId[]>([]);
 
   const [showFormModal, setShowFormModal] = useState(false);
   const [editingLocation, setEditingLocation] = useState<LocationInfo | null>(null);
   const [detailLocationId, setDetailLocationId] = useState<LocationId | null>(null);
-  const [locationToDelete, setLocationToDelete] = useState<LocationInfo | null>(null);
+  const [locationsToDelete, setLocationsToDelete] = useState<LocationInfo[]>([]);
 
   useEffect(() => {
     const closeDropdown = () => setOpenDropdownId(null);
@@ -202,6 +207,31 @@ export function TrucksPage({
     (safePage - 1) * pageSize,
     safePage * pageSize
   );
+
+  const validSelectedIds = useMemo(
+    () => selectedIds.filter((id) => filteredLocations.some((loc) => loc.id === id)),
+    [selectedIds, filteredLocations]
+  );
+
+  const allVisibleSelected =
+    paginatedLocations.length > 0 &&
+    paginatedLocations.every((loc) => validSelectedIds.includes(loc.id));
+
+  const toggleSelectLocation = (locationId: LocationId) => {
+    setSelectedIds((prev) =>
+      prev.includes(locationId) ? prev.filter((id) => id !== locationId) : [...prev, locationId]
+    );
+  };
+
+  const toggleSelectAllVisible = (checked: boolean) => {
+    if (checked) {
+      const visibleIds = paginatedLocations.map((loc) => loc.id);
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    } else {
+      const visibleSet = new Set(paginatedLocations.map((loc) => loc.id));
+      setSelectedIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    }
+  };
 
   // KPI summary values across scoped locations
   const totalUnits = scopedLocations.length;
@@ -762,7 +792,7 @@ export function TrucksPage({
                       {isAdmin && onDeleteLocation && (
                         <button
                           type="button"
-                          onClick={() => setLocationToDelete(loc)}
+                          onClick={() => setLocationsToDelete([loc])}
                           className="rrm-btn-outline"
                           style={{
                             padding: '4px 8px',
@@ -854,22 +884,113 @@ export function TrucksPage({
         </div>
       ) : (
         <div className="rrm-card">
-          <div className="rrm-card-header">
+          <div className="rrm-card-header" style={{ flexWrap: 'wrap', gap: '0.75rem' }}>
             <div>
               <h3 className="rrm-card-title uppercase tracking-wide">Locations Directory</h3>
               <p className="rrm-card-description">
                 Click any unit row to open its full operational details sheet
               </p>
             </div>
-            <span style={{ fontSize: '0.72rem', color: 'var(--muted-foreground)', fontWeight: 600 }}>
-              Showing {paginatedLocations.length} of {filteredLocations.length} units
-            </span>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              {isAdmin && validSelectedIds.length > 0 && (
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '4px 8px',
+                    backgroundColor: 'var(--muted)',
+                    border: '1px solid var(--border)',
+                  }}
+                >
+                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--foreground)' }}>
+                    {validSelectedIds.length} selected
+                  </span>
+                  {onBulkUpdateLocationStatus && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onBulkUpdateLocationStatus(validSelectedIds, 'Active');
+                          setSelectedIds([]);
+                        }}
+                        className="rrm-btn-outline"
+                        style={{ padding: '3px 8px', fontSize: '0.7rem', color: '#059669' }}
+                      >
+                        Set Active
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onBulkUpdateLocationStatus(validSelectedIds, 'Paused');
+                          setSelectedIds([]);
+                        }}
+                        className="rrm-btn-outline"
+                        style={{ padding: '3px 8px', fontSize: '0.7rem', color: '#d97706' }}
+                      >
+                        Pause
+                      </button>
+                    </>
+                  )}
+                  {(onDeleteMultipleLocations || onDeleteLocation) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLocationsToDelete(
+                          filteredLocations.filter((loc) => validSelectedIds.includes(loc.id))
+                        )
+                      }
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '3px 8px',
+                        fontSize: '0.7rem',
+                        fontWeight: 600,
+                        backgroundColor: '#fef2f2',
+                        color: '#dc2626',
+                        border: '1px solid #fecaca',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Trash2 size={12} />
+                      <span>Delete ({validSelectedIds.length})</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds([])}
+                    className="rrm-btn-outline"
+                    style={{ padding: '3px 7px', fontSize: '0.7rem' }}
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
+
+              <span style={{ fontSize: '0.72rem', color: 'var(--muted-foreground)', fontWeight: 600 }}>
+                Showing {paginatedLocations.length} of {filteredLocations.length} units
+              </span>
+            </div>
           </div>
 
           <div className="rrm-table-wrapper" style={{ border: 'none' }}>
             <table className="rrm-table">
               <thead>
                 <tr>
+                  {isAdmin && (
+                    <th style={{ width: '40px', textAlign: 'center', padding: '0.65rem 0.5rem' }}>
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={(e) => toggleSelectAllVisible(e.target.checked)}
+                        aria-label="Select all visible locations"
+                        title="Select All"
+                        style={{ width: '14px', height: '14px', cursor: 'pointer', accentColor: 'var(--primary)' }}
+                      />
+                    </th>
+                  )}
                   <th style={{ padding: '0.65rem 1rem' }}>Unit &amp; Address</th>
                   <th style={{ padding: '0.65rem 0.85rem' }}>Type</th>
                   <th style={{ padding: '0.65rem 0.85rem' }}>Status</th>
@@ -885,6 +1006,7 @@ export function TrucksPage({
                 {paginatedLocations.map((loc, rowIndex) => {
                   const openUpwards =
                     rowIndex >= paginatedLocations.length - 2 && paginatedLocations.length > 2;
+                  const isChecked = validSelectedIds.includes(loc.id);
                   const metrics = metricsByLocation.get(loc.id) ?? {
                     stock: [],
                     urgentStock: [],
@@ -899,9 +1021,26 @@ export function TrucksPage({
                     <tr
                       key={loc.id}
                       onClick={() => setDetailLocationId(loc.id)}
-                      style={{ cursor: 'pointer' }}
+                      style={{
+                        cursor: 'pointer',
+                        backgroundColor: isChecked ? 'rgba(28, 44, 96, 0.06)' : undefined,
+                      }}
                       title="Click row to open location details sheet"
                     >
+                      {isAdmin && (
+                        <td
+                          style={{ width: '40px', textAlign: 'center', padding: '0.75rem 0.5rem' }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => toggleSelectLocation(loc.id)}
+                            aria-label={`Select ${loc.name}`}
+                            style={{ width: '14px', height: '14px', cursor: 'pointer', accentColor: 'var(--primary)' }}
+                          />
+                        </td>
+                      )}
                       <td style={{ padding: '0.75rem 1rem' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                           <div
@@ -1091,7 +1230,7 @@ export function TrucksPage({
                                         type="button"
                                         onClick={() => {
                                           setOpenDropdownId(null);
-                                          setLocationToDelete(loc);
+                                          setLocationsToDelete([loc]);
                                         }}
                                         style={{
                                           padding: '8px 12px',
@@ -1221,7 +1360,7 @@ export function TrucksPage({
           setEditingLocation(loc);
           setShowFormModal(true);
         }}
-        onDeleteClick={onDeleteLocation ? (loc) => setLocationToDelete(loc) : undefined}
+        onDeleteClick={onDeleteLocation ? (loc) => setLocationsToDelete([loc]) : undefined}
         onSelectLocationStock={onSelectLocationStock}
         onSelectLocationOrders={(locId) => onSelectLocationOrders?.(locId)}
         onAdjustInventoryItem={onAdjustInventoryItem}
@@ -1229,15 +1368,30 @@ export function TrucksPage({
         onUpdateStatus={handleStatusToggle}
       />
 
-      {/* Delete Location Confirmation Modal */}
+      {/* Delete Location Confirmation Modal (Single or Bulk) */}
       <DeleteLocationConfirmModal
-        location={locationToDelete}
-        ordersCount={locationToDelete ? orders.filter((o) => o.locationId === locationToDelete.id).length : 0}
-        inventoryCount={locationToDelete ? inventory.filter((i) => i.locationId === locationToDelete.id).length : 0}
-        onClose={() => setLocationToDelete(null)}
-        onConfirmDelete={(locId) => {
-          if (detailLocationId === locId) setDetailLocationId(null);
-          onDeleteLocation?.(locId);
+        locations={locationsToDelete}
+        ordersCount={
+          locationsToDelete.length > 0
+            ? orders.filter((o) => locationsToDelete.some((l) => l.id === o.locationId)).length
+            : 0
+        }
+        inventoryCount={
+          locationsToDelete.length > 0
+            ? inventory.filter((i) => locationsToDelete.some((l) => l.id === i.locationId)).length
+            : 0
+        }
+        onClose={() => setLocationsToDelete([])}
+        onConfirmDelete={(locIds) => {
+          if (detailLocationId && locIds.includes(detailLocationId)) {
+            setDetailLocationId(null);
+          }
+          if (locIds.length > 1 && onDeleteMultipleLocations) {
+            onDeleteMultipleLocations(locIds);
+          } else {
+            locIds.forEach((id) => onDeleteLocation?.(id));
+          }
+          setSelectedIds((prev) => prev.filter((id) => !locIds.includes(id)));
         }}
       />
     </div>
