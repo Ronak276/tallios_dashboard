@@ -547,7 +547,6 @@ export const PaymentsPage: React.FC<PaymentsPageProps> = ({
                   >
                     <option value="Apple Pay">Apple Pay</option>
                     <option value="Credit Card">Credit Card</option>
-                    <option value="Google Pay">Google Pay</option>
                     <option value="Stripe Connect">Stripe Connect</option>
                   </select>
                 </div>

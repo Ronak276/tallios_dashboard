@@ -1,13 +1,14 @@
 import { useState, useEffect } from 'react';
 import type { 
   InventoryItem, KioskOrder, StockAdjustmentLog, 
-  LocationId, LoyaltyMember, PurchaseOrder, PaymentTransaction, CustomerUser 
+  LocationId, LocationInfo, LoyaltyMember, PurchaseOrder, PaymentTransaction, CustomerUser 
 } from './types';
 import { 
-  INITIAL_INVENTORY, 
+  INITIAL_INVENTORY,
   RECENT_LOGS, LOYALTY_MEMBERS, INITIAL_PURCHASE_ORDERS, INITIAL_PAYMENTS 
 } from './data/mockData';
 import { supabase } from './lib/supabase';
+import { mapDbLocation } from './lib/locationUtils';
 
 // Layout Components
 import { Sidebar, type TabType } from './components/layout/Sidebar';
@@ -87,6 +88,7 @@ export function App() {
     return saved ? JSON.parse(saved) : INITIAL_PAYMENTS;
   });
   const [customers, setCustomers] = useState<CustomerUser[]>([]);
+  const [locations, setLocations] = useState<LocationInfo[]>([]);
 
   // Persistence for inventory & logs
   useEffect(() => {
@@ -162,7 +164,7 @@ export function App() {
       stripeStatus: d.stripe_status || 'Paid',
       stripeChargeId: d.stripe_charge_id || '',
       orderStatus: d.order_status || 'Incoming',
-      paymentMethod: d.payment_method || 'Card',
+      paymentMethod: d.payment_method === 'Google Pay' ? 'Card' : (d.payment_method || 'Card'),
       createdAt: d.created_at || new Date().toISOString(),
     });
 
@@ -199,7 +201,119 @@ export function App() {
     };
   }, []);
 
+  // Supabase Database Real-time Sync for Locations
+  useEffect(() => {
+    const fetchLocations = async () => {
+      const { data, error } = await supabase
+        .from('locations')
+        .select('*')
+        .order('created_at', { ascending: true });
+      if (error) {
+        console.error('Supabase locations fetch error:', error);
+        triggerToast(`Failed to load locations: ${error.message}`);
+        return;
+      }
+      if (data) {
+        setLocations(data.map(mapDbLocation));
+      }
+    };
+    fetchLocations();
+
+    const channel = supabase
+      .channel('realtime_locations_sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'locations' }, (payload) => {
+        if (payload.eventType === 'INSERT') {
+          const newLoc = mapDbLocation(payload.new);
+          setLocations(prev => prev.some(l => l.id === newLoc.id) ? prev : [...prev, newLoc]);
+        } else if (payload.eventType === 'UPDATE') {
+          const updatedLoc = mapDbLocation(payload.new);
+          setLocations(prev => prev.map(l => l.id === updatedLoc.id ? updatedLoc : l));
+        } else if (payload.eventType === 'DELETE') {
+          setLocations(prev => prev.filter(l => l.id !== payload.old.id));
+        }
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
   // Handlers
+  const handleCreateLocation = async (newLocation: LocationInfo) => {
+    const fullPayload = {
+      id: newLocation.id,
+      name: newLocation.name,
+      type: newLocation.type,
+      address: newLocation.address,
+      active_orders: newLocation.activeOrders,
+      status: newLocation.status,
+      pos_status: newLocation.posStatus,
+      operating_hours: newLocation.operatingHours,
+      phone: newLocation.phone || null,
+      manager_name: newLocation.managerName || null,
+      supported_channels: newLocation.supportedChannels,
+      gps_zone: newLocation.gpsZone || null,
+    };
+    const { data, error } = await supabase.from('locations').insert([fullPayload]).select().single();
+    if (error) {
+      console.error('Supabase location insert error:', error);
+      triggerToast(`Failed to create location: ${error.message}`);
+      return;
+    }
+    if (data) {
+      const created = mapDbLocation(data);
+      setLocations(prev => prev.some(l => l.id === created.id) ? prev : [...prev, created]);
+      triggerToast(`Location added: ${created.name}`);
+    }
+  };
+
+  const handleUpdateLocation = async (updatedLocation: LocationInfo) => {
+    const fullPayload = {
+      name: updatedLocation.name,
+      type: updatedLocation.type,
+      address: updatedLocation.address,
+      status: updatedLocation.status,
+      pos_status: updatedLocation.posStatus,
+      operating_hours: updatedLocation.operatingHours,
+      phone: updatedLocation.phone || null,
+      manager_name: updatedLocation.managerName || null,
+      supported_channels: updatedLocation.supportedChannels,
+      gps_zone: updatedLocation.gpsZone || null,
+      updated_at: new Date().toISOString(),
+    };
+    const { data, error } = await supabase
+      .from('locations')
+      .update(fullPayload)
+      .eq('id', updatedLocation.id)
+      .select()
+      .single();
+    if (error) {
+      console.error('Supabase location update error:', error);
+      triggerToast(`Failed to update location: ${error.message}`);
+      return;
+    }
+    if (data) {
+      const saved = mapDbLocation(data);
+      setLocations(prev => prev.map(l => l.id === saved.id ? saved : l));
+      triggerToast(`Updated ${saved.name}`);
+    }
+  };
+
+  const handleDeleteLocation = async (locationId: LocationId) => {
+    const target = locations.find(l => l.id === locationId);
+    const { error } = await supabase.from('locations').delete().eq('id', locationId);
+    if (error) {
+      console.error('Supabase location delete error:', error);
+      triggerToast(`Failed to delete location: ${error.message}`);
+      return;
+    }
+    setLocations(prev => prev.filter(l => l.id !== locationId));
+    if (selectedLocation === locationId) {
+      setSelectedLocation('all');
+    }
+    triggerToast(`Deleted location${target ? `: ${target.name}` : ''}`);
+  };
   const handleStockAdjustment = (amount: number, type: 'Restock' | 'Wastage / Dial-in', reason: string) => {
     if (!selectedItemForAction) return;
     const diff = type === 'Restock' ? amount : -amount;
@@ -325,6 +439,7 @@ export function App() {
             <OverviewPage
               orders={orders}
               inventory={inventory}
+              locations={locations}
               selectedLocation={selectedLocation}
               onLocationChange={setSelectedLocation}
               onNavigateToOrders={() => setActiveTab('orders')}
@@ -348,6 +463,11 @@ export function App() {
             <InventoryPage
               inventory={inventory}
               setInventory={setInventory}
+              locations={locations}
+              selectedLocation={selectedLocation}
+              onLocationChange={setSelectedLocation}
+              isAdmin={currentUser?.role !== 'Staff'}
+              assignedLocation={currentUser?.assignedLocation}
               selectedCategory={selectedCategory}
               setSelectedCategory={setSelectedCategory}
               searchQuery={searchQuery}
@@ -377,6 +497,9 @@ export function App() {
             <OrdersPage
               orders={orders}
               inventory={inventory}
+              locations={locations}
+              selectedLocation={selectedLocation}
+              onLocationChange={setSelectedLocation}
               isAdmin={currentUser?.role !== 'Staff'}
               assignedLocation={currentUser?.assignedLocation}
               onStatus={async (order, newStatus) => {
@@ -414,9 +537,13 @@ export function App() {
                 setOrders(prev => prev.map(o => o.id === updatedOrder.id ? updatedOrder : o));
                 try {
                   await supabase.from('orders').update({
+                    customer_name: updatedOrder.customerName,
+                    customer_phone: updatedOrder.customerPhone || null,
+                    order_status: updatedOrder.orderStatus,
+                    stripe_status: updatedOrder.stripeStatus,
+                    payment_method: updatedOrder.paymentMethod || 'Card',
                     items: updatedOrder.items,
                     total_amount: updatedOrder.totalAmount,
-                    customer_phone: updatedOrder.customerPhone || null,
                   }).eq('id', updatedOrder.id);
                   triggerToast(`Order ${updatedOrder.orderNumber} updated!`);
                 } catch (e) {
@@ -498,10 +625,29 @@ export function App() {
 
           {activeTab === 'trucks' && (
             <TrucksPage
+              locations={locations}
               inventory={inventory}
+              orders={orders}
+              isAdmin={currentUser?.role !== 'Staff'}
+              assignedLocation={currentUser?.assignedLocation}
               onSelectLocationStock={(locId) => {
                 setSelectedLocation(locId);
                 setActiveTab('inventory');
+              }}
+              onSelectLocationOrders={(locId) => {
+                setSelectedLocation(locId);
+                setActiveTab('orders');
+              }}
+              onAddLocation={handleCreateLocation}
+              onUpdateLocation={handleUpdateLocation}
+              onDeleteLocation={handleDeleteLocation}
+              onAdjustInventoryItem={(item) => {
+                setSelectedItemForAction(item);
+                setShowAdjustModal(true);
+              }}
+              onTransferInventoryItem={(item) => {
+                setSelectedItemForAction(item);
+                setShowTransferModal(true);
               }}
             />
           )}
@@ -509,6 +655,7 @@ export function App() {
           {activeTab === 'roasting' && (
             <RoastingPage
               inventory={inventory}
+              locations={locations}
               onAdjustItem={(item) => {
                 setSelectedItemForAction(item);
                 setShowAdjustModal(true);
@@ -560,6 +707,7 @@ export function App() {
       <AddItemModal
         isOpen={showAddModal}
         onClose={() => setShowAddModal(false)}
+        locations={locations}
         onAddItem={(newItem) => {
           setInventory(prev => [newItem, ...prev]);
           triggerToast(`Added SKU: ${newItem.name}`);
@@ -577,6 +725,7 @@ export function App() {
         isOpen={showTransferModal}
         onClose={() => setShowTransferModal(false)}
         item={selectedItemForAction}
+        locations={locations}
         onTransfer={handleStockTransfer}
       />
 

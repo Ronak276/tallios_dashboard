@@ -1,13 +1,18 @@
 import React from 'react';
-import type { InventoryItem } from '../types';
-import { LOCATIONS } from '../data/mockData';
+import type { InventoryItem, LocationId, LocationInfo } from '../types';
+import { getLocationName, resolveLocationId } from '../lib/locationUtils';
 import { 
-  Search, Plus, List, Grid, MoreVertical, RefreshCw 
+  Search, Plus, List, Grid, MoreVertical, RefreshCw, MapPin 
 } from '../components/icons/Icons';
 
 interface InventoryPageProps {
   inventory: InventoryItem[];
   setInventory: React.Dispatch<React.SetStateAction<InventoryItem[]>>;
+  locations?: LocationInfo[];
+  selectedLocation?: LocationId | 'all';
+  onLocationChange?: (loc: LocationId | 'all') => void;
+  isAdmin?: boolean;
+  assignedLocation?: string;
   selectedCategory: string;
   setSelectedCategory: (cat: string) => void;
   searchQuery: string;
@@ -23,6 +28,11 @@ interface InventoryPageProps {
 export const InventoryPage: React.FC<InventoryPageProps> = ({
   inventory,
   setInventory,
+  locations = [],
+  selectedLocation = 'all',
+  onLocationChange,
+  isAdmin = true,
+  assignedLocation,
   selectedCategory,
   setSelectedCategory,
   searchQuery,
@@ -37,6 +47,9 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
   const [inventoryViewMode, setInventoryViewMode] = React.useState<'table' | 'card'>('table');
   const [openDropdownItemId, setOpenDropdownItemId] = React.useState<string | null>(null);
 
+  const resolvedStaffLoc = resolveLocationId(assignedLocation, locations);
+  const effectiveLocation = !isAdmin && resolvedStaffLoc !== 'all' ? resolvedStaffLoc : selectedLocation;
+
   // Close dropdown on outside click
   React.useEffect(() => {
     const handleClickOutside = () => setOpenDropdownItemId(null);
@@ -46,12 +59,13 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
 
   const filteredInventory = React.useMemo(() => {
     return inventory.filter(item => {
+      const matchLoc = effectiveLocation === 'all' || item.locationId === effectiveLocation;
       const matchCat = selectedCategory === 'all' || item.category === selectedCategory;
       const matchSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
                           item.sku.toLowerCase().includes(searchQuery.toLowerCase());
-      return matchCat && matchSearch;
+      return matchLoc && matchCat && matchSearch;
     });
-  }, [inventory, selectedCategory, searchQuery]);
+  }, [inventory, effectiveLocation, selectedCategory, searchQuery]);
 
   const exportInventoryCSV = () => {
     const headers = ['SKU', 'Name', 'Category', 'Stock', 'Unit', 'Min Threshold', 'Cost Per Unit', 'Status'];
@@ -78,35 +92,70 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', width: '100%' }}>
-      {/* Category Dropdown & Filters */}
+      {/* Category & Location Filters */}
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--muted-foreground)' }}>
-            Category Filter:
-          </label>
-          <select
-            value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
-            className="rrm-input"
-            style={{
-              padding: '5px 12px',
-              fontSize: '0.78rem',
-              fontWeight: 600,
-              backgroundColor: 'var(--card)',
-              color: selectedCategory === 'all' ? 'var(--foreground)' : '#1C2C60',
-              borderColor: selectedCategory === 'all' ? 'var(--border)' : '#1C2C60',
-              cursor: 'pointer',
-              minWidth: '180px'
-            }}
-          >
-            <option value="all">☕ All Ingredients (Consolidated)</option>
-            <option value="Beans & Roasts">Beans & Roasts</option>
-            <option value="Dairy & Alternative Milk">Dairy & Alternative Milk</option>
-            <option value="Syrups & Flavors">Syrups & Flavors</option>
-            <option value="Bakery & Snacks">Bakery & Snacks</option>
-            <option value="Packaging & Cups">Packaging & Cups</option>
-            <option value="Tea & Matcha">Tea & Matcha</option>
-          </select>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--muted-foreground)' }}>
+              Location:
+            </label>
+            {isAdmin && onLocationChange ? (
+              <select
+                value={effectiveLocation}
+                onChange={(e) => onLocationChange(e.target.value as LocationId | 'all')}
+                className="rrm-input"
+                style={{
+                  padding: '5px 12px',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  backgroundColor: 'var(--card)',
+                  color: effectiveLocation === 'all' ? 'var(--foreground)' : 'var(--primary)',
+                  borderColor: effectiveLocation === 'all' ? 'var(--border)' : 'var(--primary)',
+                  cursor: 'pointer',
+                  minWidth: '190px'
+                }}
+              >
+                <option value="all">All Locations</option>
+                {locations.map(loc => (
+                  <option key={loc.id} value={loc.id}>{loc.name}</option>
+                ))}
+              </select>
+            ) : (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '5px 10px', fontSize: '0.78rem', fontWeight: 600, border: '1px solid var(--border)', backgroundColor: 'var(--card)' }}>
+                <MapPin size={13} style={{ color: '#10b981' }} />
+                {effectiveLocation === 'all' ? (assignedLocation || 'All Locations') : getLocationName(effectiveLocation, locations)}
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <label style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--muted-foreground)' }}>
+              Category:
+            </label>
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              className="rrm-input"
+              style={{
+                padding: '5px 12px',
+                fontSize: '0.78rem',
+                fontWeight: 600,
+                backgroundColor: 'var(--card)',
+                color: selectedCategory === 'all' ? 'var(--foreground)' : 'var(--primary)',
+                borderColor: selectedCategory === 'all' ? 'var(--border)' : 'var(--primary)',
+                cursor: 'pointer',
+                minWidth: '180px'
+              }}
+            >
+              <option value="all">☕ All Ingredients (Consolidated)</option>
+              <option value="Beans & Roasts">Beans & Roasts</option>
+              <option value="Dairy & Alternative Milk">Dairy & Alternative Milk</option>
+              <option value="Syrups & Flavors">Syrups & Flavors</option>
+              <option value="Bakery & Snacks">Bakery & Snacks</option>
+              <option value="Packaging & Cups">Packaging & Cups</option>
+              <option value="Tea & Matcha">Tea & Matcha</option>
+            </select>
+          </div>
         </div>
 
         {/* Search Bar & Export & Add SKU Button */}
@@ -205,7 +254,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
               </thead>
               <tbody>
                 {filteredInventory.map(item => {
-                  const locName = LOCATIONS.find(l => l.id === item.locationId)?.name;
+                  const locName = getLocationName(item.locationId, locations);
                   return (
                     <tr key={item.id}>
                       <td>
@@ -382,7 +431,7 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
         ) : (
           <div className="cards-three-grid" style={{ padding: '1.25rem' }}>
             {filteredInventory.map(item => {
-              const locName = LOCATIONS.find(l => l.id === item.locationId)?.name;
+              const locName = getLocationName(item.locationId, locations);
               return (
                 <div key={item.id} className="rrm-card" style={{ border: '1px solid var(--border)' }}>
                   <div className="rrm-card-header" style={{ padding: '0.75rem 1rem' }}>

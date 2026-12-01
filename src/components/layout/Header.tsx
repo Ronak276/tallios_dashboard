@@ -25,7 +25,7 @@ export function Header({
       case 'orders':
         return 'Orders';
       case 'trucks':
-        return 'Mobile Food Trucks & Units';
+        return 'Locations';
       case 'users':
         return 'Users & Customers';
       case 'roasting':

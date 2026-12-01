@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { InventoryItem, KioskOrder, LocationId } from '../types';
-import { LOCATIONS } from '../data/mockData';
+import type { InventoryItem, KioskOrder, LocationId, LocationInfo } from '../types';
+import { getLocationName, resolveLocationId } from '../lib/locationUtils';
 import {
   Grid,
   List,
@@ -23,6 +23,9 @@ import {
   ChevronRight,
   MoreVertical,
   Eye,
+  Banknote,
+  AppleIcon,
+  Wallet,
 } from '../components/icons/Icons';
 import './OrdersPage.css';
 
@@ -37,7 +40,32 @@ const stages = ['Incoming', 'Brewing / Prep', 'Ready for Pickup', 'Completed', '
 const labels = ['Incoming', 'In prep', 'Ready', 'Completed', 'Cancelled'];
 const actions = ['Start prep', 'Mark ready', 'Complete'];
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
-const locationName = (id: LocationId) => LOCATIONS.find(location => location.id === id)?.name ?? id;
+
+function renderPaymentMethodIcon(method?: KioskOrder['paymentMethod'], size = 11) {
+  switch (method) {
+    case 'Cash':
+      return <Banknote size={size} />;
+    case 'Apple Pay':
+      return <AppleIcon size={size} />;
+    case 'App Wallet':
+      return <Wallet size={size} />;
+    default:
+      return <CreditCard size={size} />;
+  }
+}
+
+function getPaymentStatusBadgeClass(status: KioskOrder['stripeStatus']) {
+  switch (status) {
+    case 'Paid':
+      return '';
+    case 'Processing':
+      return 'orders-pay-processing';
+    case 'Refunded':
+      return 'orders-pay-refunded';
+    default:
+      return 'orders-pay-unpaid';
+  }
+}
 
 const drinkOptions = {
   size: [
@@ -111,6 +139,9 @@ function formatOrderDateTime(createdAt: string) {
 interface Props {
   orders: KioskOrder[];
   inventory: InventoryItem[];
+  locations?: LocationInfo[];
+  selectedLocation?: LocationId | 'all';
+  onLocationChange?: (loc: LocationId | 'all') => void;
   isAdmin: boolean;
   assignedLocation?: string;
   onUpdateOrder?: (order: KioskOrder) => void;
@@ -119,19 +150,26 @@ interface Props {
   onCreate: (order: KioskOrder) => void;
 }
 
-// Helper to convert any location display string or ID into a canonical LocationId
-function resolveLocationId(loc?: string): LocationId | 'all' {
-  if (!loc || loc === 'all' || loc === 'All Locations') return 'all';
-  const l = loc.toLowerCase();
-  if (l === 'loc-main' || l.includes('bayview') || l.includes('main street') || l.includes('roastery')) return 'loc-main';
-  if (l === 'loc-truck-1' || l.includes('truck #1') || l.includes('truck 1') || l.includes('downtown')) return 'loc-truck-1';
-  if (l === 'loc-truck-2' || l.includes('truck #2') || l.includes('truck 2') || l.includes('farmers') || l.includes('marina')) return 'loc-truck-2';
-  if (l === 'loc-kiosk-tech' || l.includes('kiosk') || l.includes('tech park')) return 'loc-kiosk-tech';
-  return 'all';
-}
-
-export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpdateOrder, onDeleteOrder, onStatus, onCreate }: Props) {
-  const [location, setLocation] = useState<LocationId | 'all'>('all');
+export function OrdersPage({
+  orders,
+  inventory,
+  locations = [],
+  selectedLocation,
+  onLocationChange,
+  isAdmin,
+  assignedLocation,
+  onUpdateOrder,
+  onDeleteOrder,
+  onStatus,
+  onCreate,
+}: Props) {
+  const [internalLocation, setInternalLocation] = useState<LocationId | 'all'>('all');
+  const location = selectedLocation !== undefined ? selectedLocation : internalLocation;
+  const updateLocationFilter = (next: LocationId | 'all') => {
+    if (onLocationChange) onLocationChange(next);
+    else setInternalLocation(next);
+  };
+  const locationName = (id: LocationId) => getLocationName(id, locations);
   const [stage, setStage] = useState<KioskOrder['orderStatus'] | 'all'>('all');
   const [channel, setChannel] = useState('all');
   const [search, setSearch] = useState('');
@@ -140,6 +178,36 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 20; // 20 lines per page global standard
   const [selectedOrderDetails, setSelectedOrderDetails] = useState<KioskOrder | null>(null);
+  const [hoveredItemsPreview, setHoveredItemsPreview] = useState<{
+    order: KioskOrder;
+    top: number;
+    left: number;
+    openUpwards: boolean;
+  } | null>(null);
+  const hoverCloseTimerRef = useRef<number | null>(null);
+
+  const cancelCloseItemsPreview = () => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  };
+
+  const openItemsPreview = (order: KioskOrder, target: HTMLElement) => {
+    cancelCloseItemsPreview();
+    const rect = target.getBoundingClientRect();
+    const openUpwards = window.innerHeight - rect.bottom < 300 && rect.top > 260;
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - 364));
+    const top = openUpwards ? rect.top - 8 : rect.bottom + 8;
+    setHoveredItemsPreview({ order, top, left, openUpwards });
+  };
+
+  const scheduleCloseItemsPreview = () => {
+    cancelCloseItemsPreview();
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      setHoveredItemsPreview(null);
+    }, 110);
+  };
   const [editingOrder, setEditingOrder] = useState<KioskOrder | null>(null);
   const [editingItems, setEditingItems] = useState<KioskOrder['items']>([]);
   const [orderToDelete, setOrderToDelete] = useState<KioskOrder | null>(null);
@@ -148,11 +216,11 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
   const [cancelOrder, setCancelOrder] = useState<KioskOrder>();
   const [items, setItems] = useState([newOrderLine(0)]);
   const [nextItem, setNextItem] = useState(1);
-  const [paymentMethod, setPaymentMethod] = useState<'Card' | 'Cash' | 'Apple Pay' | 'Google Pay' | ''>('');
+  const [paymentMethod, setPaymentMethod] = useState<'Card' | 'Cash' | 'Apple Pay' | ''>('');
   const [paymentStatus, setPaymentStatus] = useState<'Paid' | 'Unpaid' | ''>('');
   const [counterLocation, setCounterLocation] = useState<LocationId | ''>('');
   
-  const resolvedAssignedLocationId = resolveLocationId(assignedLocation);
+  const resolvedAssignedLocationId = resolveLocationId(assignedLocation, locations);
   const scope = isAdmin ? location : resolvedAssignedLocationId;
   const fulfillmentLocation = isAdmin ? counterLocation : (resolvedAssignedLocationId === 'all' ? 'loc-main' : resolvedAssignedLocationId);
   
@@ -250,7 +318,7 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
       paymentMethod: paymentMethod,
       createdAt: new Date().toISOString(),
     });
-    if (isAdmin && location !== 'all') setLocation(fulfillmentLocation);
+    if (isAdmin && location !== 'all') updateLocationFilter(fulfillmentLocation);
     setStage('all');
     setChannel('all');
     setSearch('');
@@ -317,7 +385,7 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
               <MapPin size={13} style={{ color: '#2888E6' }} />
               <select
                 value={location}
-                onChange={e => setLocation(e.target.value as LocationId | 'all')}
+                onChange={e => updateLocationFilter(e.target.value as LocationId | 'all')}
                 style={{
                   border: 'none',
                   outline: 'none',
@@ -329,7 +397,7 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
                 }}
               >
                 <option value="all">All Locations</option>
-                {LOCATIONS.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}
+                {locations.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}
               </select>
             </div>
           ) : (
@@ -461,14 +529,14 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
             <select
               value={location}
               onChange={e => {
-                setLocation(e.target.value as LocationId | 'all');
+                updateLocationFilter(e.target.value as LocationId | 'all');
                 setCurrentPage(1);
               }}
               className="orders-select-filter"
               title="Filter by Location"
             >
               <option value="all">All Locations</option>
-              {LOCATIONS.map(store => (
+              {locations.map(store => (
                 <option key={store.id} value={store.id}>{store.name}</option>
               ))}
             </select>
@@ -662,34 +730,37 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
                           </div>
                         </td>
 
-                        {/* 6. Clean Items Column (No chaotic tags outside) */}
+                        {/* 6. Compact Items Column with Hover Modal Box for Multiple Items */}
                         <td>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                            {order.items.map((item, idx) => (
-                              <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
-                                <span style={{
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  minWidth: '18px',
-                                  height: '17px',
-                                  padding: '0 3px',
-                                  fontSize: '0.6875rem',
-                                  fontWeight: 700,
-                                  backgroundColor: '#1C2C60',
-                                  color: '#FFFFFF',
-                                  borderRadius: '0px',
-                                  lineHeight: 1,
-                                  flexShrink: 0
-                                }}>
-                                  {item.quantity}×
+                          {(() => {
+                            const firstItem = order.items[0];
+                            const extraCount = Math.max(0, order.items.length - 1);
+                            const shouldShowHover = extraCount > 0 || (firstItem?.name?.length ?? 0) > 24 || customizationLabels(firstItem || { name: '', quantity: 1, price: 0 }).length > 0;
+                            if (!firstItem) {
+                              return <span style={{ color: 'var(--muted-foreground)', fontSize: '0.75rem' }}>No items</span>;
+                            }
+                            return (
+                              <div
+                                className={`orders-items-trigger ${extraCount > 0 ? 'has-multiple' : ''}`}
+                                onMouseEnter={(e) => {
+                                  if (shouldShowHover) openItemsPreview(order, e.currentTarget);
+                                }}
+                                onMouseLeave={scheduleCloseItemsPreview}
+                              >
+                                <span className="orders-item-qty-pill">
+                                  {firstItem.quantity}×
                                 </span>
-                                <span style={{ fontWeight: 600, color: 'var(--foreground)' }}>
-                                  {item.name}
+                                <span className="orders-item-primary-name">
+                                  {firstItem.name}
                                 </span>
+                                {extraCount > 0 && (
+                                  <span className="orders-items-more-badge">
+                                    +{extraCount} more
+                                  </span>
+                                )}
                               </div>
-                            ))}
-                          </div>
+                            );
+                          })()}
                         </td>
 
                         {/* 7. Total Amount */}
@@ -709,12 +780,12 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
                         {/* 9. Payment & Method */}
                         <td style={{ whiteSpace: 'nowrap' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap' }}>
-                            <span className={`orders-pay-badge ${order.stripeStatus === 'Paid' ? '' : 'orders-pay-unpaid'}`}>
+                            <span className={`orders-pay-badge ${getPaymentStatusBadgeClass(order.stripeStatus)}`}>
                               {order.stripeStatus}
                             </span>
                             <span className="orders-pay-method">
-                              <CreditCard size={10} />
-                              {order.paymentMethod || 'Card'}
+                              {renderPaymentMethodIcon(order.paymentMethod, 11)}
+                              <span>{order.paymentMethod || 'Card'}</span>
                             </span>
                           </div>
                         </td>
@@ -932,6 +1003,59 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
             </table>
           </div>
 
+          {hoveredItemsPreview && (
+            <div
+              className="orders-items-hover-modal"
+              style={{
+                top: hoveredItemsPreview.top,
+                left: hoveredItemsPreview.left,
+                transform: hoveredItemsPreview.openUpwards ? 'translateY(-100%)' : 'none',
+              }}
+              onMouseEnter={cancelCloseItemsPreview}
+              onMouseLeave={scheduleCloseItemsPreview}
+              onClick={() => {
+                setSelectedOrderDetails(hoveredItemsPreview.order);
+                setHoveredItemsPreview(null);
+              }}
+            >
+              <div className="orders-items-hover-header">
+                <div>
+                  <strong>{hoveredItemsPreview.order.orderNumber}</strong>
+                  <span>
+                    {hoveredItemsPreview.order.items.reduce((sum, it) => sum + it.quantity, 0)} items total
+                  </span>
+                </div>
+                <strong className="orders-items-hover-total">
+                  {money.format(hoveredItemsPreview.order.totalAmount)}
+                </strong>
+              </div>
+
+              <div className="orders-items-hover-list">
+                {hoveredItemsPreview.order.items.map((item, idx) => {
+                  const notes = customizationLabels(item);
+                  return (
+                    <div key={idx} className="orders-items-hover-row">
+                      <span className="orders-item-qty-pill">{item.quantity}×</span>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="orders-items-hover-name">{item.name}</div>
+                        {notes.length > 0 && (
+                          <div className="orders-items-hover-notes">{notes.join(' · ')}</div>
+                        )}
+                      </div>
+                      <span className="orders-items-hover-price">
+                        {money.format(item.quantity * item.price)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="orders-items-hover-footer">
+                Click row to open full order details
+              </div>
+            </div>
+          )}
+
           {/* Global Pagination Footer (20 lines per page matching Users module) */}
           <div style={{
             display: 'flex',
@@ -1049,12 +1173,16 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 'auto', paddingTop: '6px' }}>
-                    <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', gap: '4px', alignItems: 'center', flexWrap: 'wrap' }}>
                       <span className={`orders-status-badge ${getStatusBadgeClass(order.orderStatus)}`}>
                         {labels[index] || order.orderStatus}
                       </span>
+                      <span className={`orders-pay-badge ${getPaymentStatusBadgeClass(order.stripeStatus)}`}>
+                        {order.stripeStatus}
+                      </span>
                       <span className="orders-pay-method">
-                        {order.paymentMethod || 'Card'}
+                        {renderPaymentMethodIcon(order.paymentMethod, 11)}
+                        <span>{order.paymentMethod || 'Card'}</span>
                       </span>
                     </div>
                     <div style={{ display: 'flex', gap: '4px' }}>
@@ -1190,7 +1318,7 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
                     required
                   >
                     <option value="" disabled>Select Café Store / Food Truck</option>
-                    {LOCATIONS.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}
+                    {locations.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}
                   </select>
                 </div>
               ) : (
@@ -1292,8 +1420,7 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
                               setItems(prev => prev.map(line => line.key === key ? { ...line, quantity: value } : line));
                             }}
                             style={{ width: '100%', textAlign: 'center' }}
-                          >
-                          </input>
+                          />
                         </div>
 
                         <div className="orders-item-price">
@@ -1302,30 +1429,40 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
                         </div>
 
                         <div>
-                          {items.length > 1 ? (
-                            <button
-                              type="button"
-                              aria-label="Remove item"
-                              onClick={() => setItems(items.filter(item => item.key !== key))}
-                              style={{
-                                width: '32px',
-                                height: '38px',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                background: '#FEE2E2',
-                                color: '#DC2626',
-                                border: '1px solid #FCA5A5',
-                                borderRadius: '0px',
-                                cursor: 'pointer',
-                                marginTop: '16px'
-                              }}
-                            >
-                              <X size={15} />
-                            </button>
-                          ) : (
-                            <div style={{ width: '32px' }} />
-                          )}
+                          {(() => {
+                            const isOnlyEmptyLine = items.length === 1 && !product && !note.trim();
+                            return (
+                              <button
+                                type="button"
+                                aria-label={items.length > 1 ? 'Delete item' : 'Clear item'}
+                                title={items.length > 1 ? 'Delete item' : 'Clear selected item'}
+                                disabled={isOnlyEmptyLine}
+                                onClick={() => {
+                                  if (items.length > 1) {
+                                    setItems(prev => prev.filter(item => item.key !== key));
+                                  } else {
+                                    setItems(prev => prev.map(line => (line.key === key ? newOrderLine(line.key) : line)));
+                                  }
+                                }}
+                                style={{
+                                  width: '32px',
+                                  height: '38px',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  background: '#FEE2E2',
+                                  color: '#DC2626',
+                                  border: '1px solid #FCA5A5',
+                                  borderRadius: '0px',
+                                  cursor: isOnlyEmptyLine ? 'not-allowed' : 'pointer',
+                                  opacity: isOnlyEmptyLine ? 0.45 : 1,
+                                  marginTop: '16px'
+                                }}
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            );
+                          })()}
                         </div>
                       </div>
                       <div className="orders-item-customizations">
@@ -1364,19 +1501,28 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
               <div className="orders-sheet-field-group">
                 <label>Payment Method</label>
                 <div className="orders-payment-methods-grid">
-                  {(['Card', 'Cash', 'Apple Pay', 'Google Pay'] as const).map(method => (
+                  {([
+                    { id: 'Card', label: 'Card', Icon: CreditCard },
+                    { id: 'Cash', label: 'Cash', Icon: Banknote },
+                    { id: 'Apple Pay', label: 'Apple Pay', Icon: AppleIcon },
+                  ] as const).map(({ id, label, Icon }) => (
                     <button
-                      key={method}
+                      key={id}
                       type="button"
-                      onClick={() => setPaymentMethod(method)}
+                      onClick={() => setPaymentMethod(id)}
                       className="orders-payment-btn"
                       style={{
-                        border: paymentMethod === method ? '2px solid #1C2C60' : '1px solid var(--border)',
-                        background: paymentMethod === method ? '#1C2C60' : '#FFFFFF',
-                        color: paymentMethod === method ? '#FFFFFF' : '#334155',
+                        border: paymentMethod === id ? '2px solid #1C2C60' : '1px solid var(--border)',
+                        background: paymentMethod === id ? '#1C2C60' : '#FFFFFF',
+                        color: paymentMethod === id ? '#FFFFFF' : '#334155',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '7px',
                       }}
                     >
-                      {method === 'Card' ? '💳 Card' : method === 'Cash' ? '💵 Cash' : method === 'Apple Pay' ? '🍎 Apple Pay' : '📱 G-Pay'}
+                      <Icon size={15} />
+                      <span>{label}</span>
                     </button>
                   ))}
                 </div>
@@ -1707,21 +1853,14 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
                   <span style={{ display: 'block', fontSize: '0.6875rem', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                     Payment Info
                   </span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px' }}>
-                    <span style={{
-                      display: 'inline-block',
-                      padding: '3px 8px',
-                      fontSize: '0.75rem',
-                      fontWeight: 700,
-                      borderRadius: '0px',
-                      backgroundColor: selectedOrderDetails.stripeStatus === 'Paid' ? '#ECFDF5' : '#FFFBEB',
-                      color: selectedOrderDetails.stripeStatus === 'Paid' ? '#047857' : '#B45309',
-                      border: selectedOrderDetails.stripeStatus === 'Paid' ? '1px solid #A7F3D0' : '1px solid #FDE68A'
-                    }}>
-                      {selectedOrderDetails.stripeStatus === 'Paid' ? '✓ Paid' : '⏳ ' + selectedOrderDetails.stripeStatus}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
+                    <span className={`orders-pay-badge ${getPaymentStatusBadgeClass(selectedOrderDetails.stripeStatus)}`} style={{ padding: '3px 8px', fontSize: '0.75rem' }}>
+                      {selectedOrderDetails.stripeStatus === 'Paid' ? <CheckCircle size={12} /> : <Clock size={12} />}
+                      <span>{selectedOrderDetails.stripeStatus}</span>
                     </span>
-                    <span style={{ fontSize: '0.75rem', color: '#64748B', fontWeight: 600 }}>
-                      ({selectedOrderDetails.paymentMethod || 'Card'})
+                    <span className="orders-pay-method" style={{ padding: '3px 8px', fontSize: '0.75rem' }}>
+                      {renderPaymentMethodIcon(selectedOrderDetails.paymentMethod, 12)}
+                      <span>{selectedOrderDetails.paymentMethod || 'Card'}</span>
                     </span>
                   </div>
                 </div>
@@ -1806,26 +1945,30 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
                   Update Order Stage
                 </span>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  {stages.map(st => (
+                  {([
+                    { value: 'Brewing / Prep', label: 'Preparation' },
+                    { value: 'Ready for Pickup', label: 'Ready' },
+                    { value: 'Cancelled', label: 'Cancelled' },
+                  ] as const).map(({ value, label }) => (
                     <button
-                      key={st}
+                      key={value}
                       type="button"
                       onClick={() => {
-                        onStatus(selectedOrderDetails, st);
-                        setSelectedOrderDetails({ ...selectedOrderDetails, orderStatus: st });
+                        onStatus(selectedOrderDetails, value);
+                        setSelectedOrderDetails({ ...selectedOrderDetails, orderStatus: value });
                       }}
                       style={{
-                        padding: '6px 12px',
+                        padding: '6px 14px',
                         fontSize: '0.75rem',
                         fontWeight: 600,
-                        border: selectedOrderDetails.orderStatus === st ? '2px solid #1C2C60' : '1px solid var(--border)',
-                        background: selectedOrderDetails.orderStatus === st ? '#1C2C60' : '#FFFFFF',
-                        color: selectedOrderDetails.orderStatus === st ? '#FFFFFF' : '#334155',
+                        border: selectedOrderDetails.orderStatus === value ? '2px solid #1C2C60' : '1px solid var(--border)',
+                        background: selectedOrderDetails.orderStatus === value ? '#1C2C60' : '#FFFFFF',
+                        color: selectedOrderDetails.orderStatus === value ? '#FFFFFF' : '#334155',
                         borderRadius: '0px',
                         cursor: 'pointer'
                       }}
                     >
-                      {st}
+                      {label}
                     </button>
                   ))}
                 </div>
@@ -1989,7 +2132,6 @@ export function OrdersPage({ orders, inventory, isAdmin, assignedLocation, onUpd
                       <option value="Card">Credit / Debit Card</option>
                       <option value="Cash">Cash at Counter</option>
                       <option value="Apple Pay">Apple Pay</option>
-                      <option value="Google Pay">Google Pay</option>
                       <option value="App Wallet">App Wallet</option>
                     </select>
                   </div>

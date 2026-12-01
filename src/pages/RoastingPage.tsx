@@ -1,12 +1,13 @@
-import type { InventoryItem } from '../types';
-import { LOCATIONS } from '../data/mockData';
+import type { InventoryItem, LocationInfo } from '../types';
+import { getLocationName } from '../lib/locationUtils';
 
 interface RoastingPageProps {
   inventory: InventoryItem[];
+  locations?: LocationInfo[];
   onAdjustItem?: (item: InventoryItem) => void;
 }
 
-export function RoastingPage({ inventory, onAdjustItem }: RoastingPageProps) {
+export function RoastingPage({ inventory, locations = [], onAdjustItem }: RoastingPageProps) {
   const beans = inventory.filter(i => i.category === 'Beans & Roasts');
 
   return (
@@ -42,7 +43,7 @@ export function RoastingPage({ inventory, onAdjustItem }: RoastingPageProps) {
                     <div style={{ fontSize: '0.6875rem', color: 'var(--muted-foreground)' }}>Single Origin / Espresso Blend</div>
                   </td>
                   <td style={{ fontSize: '0.75rem' }}>
-                    {LOCATIONS.find(l => l.id === bean.locationId)?.name}
+                    {getLocationName(bean.locationId, locations)}
                   </td>
                   <td style={{ fontWeight: 700 }}>
                     {bean.stock} {bean.unit}

@@ -1,15 +1,15 @@
 import React, { useState } from 'react';
-import type { InventoryItem, ItemCategory, LocationId } from '../../types';
-import { LOCATIONS } from '../../data/mockData';
+import type { InventoryItem, ItemCategory, LocationId, LocationInfo } from '../../types';
 import { X } from '../icons/Icons';
 
 interface AddItemModalProps {
   isOpen: boolean;
   onClose: () => void;
   onAddItem: (item: InventoryItem) => void;
+  locations?: LocationInfo[];
 }
 
-export function AddItemModal({ isOpen, onClose, onAddItem }: AddItemModalProps) {
+export function AddItemModal({ isOpen, onClose, onAddItem, locations = [] }: AddItemModalProps) {
   const [name, setName] = useState('');
   const [sku, setSku] = useState('');
   const [category, setCategory] = useState<ItemCategory>('Beans & Roasts');
@@ -153,7 +153,7 @@ export function AddItemModal({ isOpen, onClose, onAddItem }: AddItemModalProps) 
                   className="rrm-input"
                   style={{ width: '100%' }}
                 >
-                  {LOCATIONS.map(loc => (
+                  {locations.map(loc => (
                     <option key={loc.id} value={loc.id}>{loc.name}</option>
                   ))}
                 </select>

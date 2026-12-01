@@ -8,14 +8,26 @@ export type ItemCategory =
 
 export type StockStatus = 'In Stock' | 'Low Stock' | 'Critical' | 'Out of Stock';
 
-export type LocationId = 'loc-main' | 'loc-truck-1' | 'loc-truck-2' | 'loc-kiosk-tech';
+export type LocationId = 'loc-main' | 'loc-truck-1' | 'loc-truck-2' | 'loc-kiosk-tech' | (string & {});
+
+export type LocationType = 'Roastery Cafe' | 'Mobile Food Truck' | 'Self-Service Kiosk';
+export type LocationStatus = 'Active' | 'Paused' | 'Maintenance' | 'Offline';
+export type LocationPosStatus = 'Online' | 'Offline';
 
 export interface LocationInfo {
   id: LocationId;
   name: string;
-  type: 'Roastery Cafe' | 'Mobile Food Truck' | 'Self-Service Kiosk';
+  type: LocationType;
   address: string;
   activeOrders: number;
+  status: LocationStatus;
+  posStatus: LocationPosStatus;
+  operatingHours: string;
+  phone?: string;
+  managerName?: string;
+  supportedChannels: string[];
+  gpsZone?: string;
+  updatedAt?: string;
 }
 
 export interface InventoryItem {
@@ -57,7 +69,7 @@ export interface KioskOrder {
   stripeStatus: 'Unpaid' | 'Paid' | 'Processing' | 'Failed' | 'Refunded';
   stripeChargeId: string;
   orderStatus: 'Incoming' | 'Brewing / Prep' | 'Ready for Pickup' | 'Completed' | 'Cancelled';
-  paymentMethod?: 'Card' | 'Apple Pay' | 'Google Pay' | 'Cash' | 'Stripe' | 'App Wallet';
+  paymentMethod?: 'Card' | 'Apple Pay' | 'Cash' | 'Stripe' | 'App Wallet';
   createdAt: string;
 }
 
@@ -103,7 +115,7 @@ export interface PaymentTransaction {
   amount: number;
   fee: number;
   netRevenue: number;
-  method: 'Apple Pay' | 'Credit Card' | 'Google Pay' | 'Stripe Connect';
+  method: 'Apple Pay' | 'Credit Card' | 'Stripe Connect';
   status: 'Settled' | 'Processing' | 'Refunded';
   payoutStatus: 'Paid Out' | 'Pending in Stripe' | 'Scheduled Daily Transfer';
   timestamp: string;

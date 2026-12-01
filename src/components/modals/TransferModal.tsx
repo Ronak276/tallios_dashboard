@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import type { InventoryItem, LocationId } from '../../types';
-import { LOCATIONS } from '../../data/mockData';
+import type { InventoryItem, LocationId, LocationInfo } from '../../types';
 import { X } from '../icons/Icons';
 
 interface TransferModalProps {
@@ -8,9 +7,10 @@ interface TransferModalProps {
   onClose: () => void;
   item: InventoryItem | null;
   onTransfer: (fromLocation: LocationId, toLocation: LocationId, amount: number) => void;
+  locations?: LocationInfo[];
 }
 
-export function TransferModal({ isOpen, onClose, item, onTransfer }: TransferModalProps) {
+export function TransferModal({ isOpen, onClose, item, onTransfer, locations = [] }: TransferModalProps) {
   const [fromLocation, setFromLocation] = useState<LocationId>(item?.locationId || 'loc-main');
   const [toLocation, setToLocation] = useState<LocationId>('loc-truck-1');
   const [amount, setAmount] = useState<number>(2);
@@ -53,7 +53,7 @@ export function TransferModal({ isOpen, onClose, item, onTransfer }: TransferMod
                 className="rrm-input"
                 style={{ width: '100%' }}
               >
-                {LOCATIONS.map(l => (
+                {locations.map(l => (
                   <option key={l.id} value={l.id}>{l.name}</option>
                 ))}
               </select>
@@ -67,7 +67,7 @@ export function TransferModal({ isOpen, onClose, item, onTransfer }: TransferMod
                 className="rrm-input"
                 style={{ width: '100%' }}
               >
-                {LOCATIONS.map(l => (
+                {locations.map(l => (
                   <option key={l.id} value={l.id}>{l.name}</option>
                 ))}
               </select>
