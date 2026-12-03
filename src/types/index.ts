@@ -142,3 +142,36 @@ export interface CustomerUser {
   joinedDate: string;
 }
 
+export type MenuMode = 'pickup' | 'shop';
+
+export interface MenuCustomizationOption {
+  id: string;
+  name: string;
+  price: number;
+}
+
+export interface MenuCustomization {
+  id: string;
+  label: string;
+  type: 'single' | 'multi';
+  required?: boolean;
+  options: MenuCustomizationOption[];
+}
+
+export interface AppMenuItem {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  image: string;
+  menuMode: MenuMode;
+  category: string;
+  popular: boolean;
+  isAvailable: boolean;
+  customizations: MenuCustomization[];
+  sortOrder: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+

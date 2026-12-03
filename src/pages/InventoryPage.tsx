@@ -1,9 +1,13 @@
 import React from 'react';
-import type { InventoryItem, LocationId, LocationInfo } from '../types';
+import type { AppMenuItem, InventoryItem, LocationId, LocationInfo } from '../types';
 import { getLocationName, resolveLocationId } from '../lib/locationUtils';
+import { AppMenuTab } from '../components/inventory/AppMenuTab';
 import { 
   Search, Plus, List, Grid, MoreVertical, RefreshCw, MapPin 
 } from '../components/icons/Icons';
+
+// Keep Raw Ingredients & Stock hidden for now; flip to true to reveal the second sub-tab
+const SHOW_INGREDIENTS_TAB = false;
 
 interface InventoryPageProps {
   inventory: InventoryItem[];
@@ -23,6 +27,15 @@ interface InventoryPageProps {
   onAdjustStock: (item: InventoryItem) => void;
   onTransferStock: (item: InventoryItem) => void;
   triggerToast: (msg: string) => void;
+  // App Menu (Supabase menu_items)
+  menuItems?: AppMenuItem[];
+  menuTableReady?: boolean;
+  isLoadingMenu?: boolean;
+  onCreateMenuItem?: (item: AppMenuItem) => Promise<void>;
+  onUpdateMenuItem?: (item: AppMenuItem) => Promise<void>;
+  onDeleteMenuItem?: (id: string) => Promise<void>;
+  onSeedDefaultMenu?: () => Promise<void>;
+  onRefreshMenu?: () => Promise<void>;
 }
 
 export const InventoryPage: React.FC<InventoryPageProps> = ({
@@ -43,7 +56,16 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
   onAdjustStock,
   onTransferStock,
   triggerToast,
+  menuItems = [],
+  menuTableReady = false,
+  isLoadingMenu = false,
+  onCreateMenuItem = async () => {},
+  onUpdateMenuItem = async () => {},
+  onDeleteMenuItem = async () => {},
+  onSeedDefaultMenu = async () => {},
+  onRefreshMenu = async () => {},
 }) => {
+  const [activeSubTab, setActiveSubTab] = React.useState<'menu' | 'ingredients'>('menu');
   const [inventoryViewMode, setInventoryViewMode] = React.useState<'table' | 'card'>('table');
   const [openDropdownItemId, setOpenDropdownItemId] = React.useState<string | null>(null);
 
@@ -91,8 +113,62 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', width: '100%' }}>
-      {/* Category & Location Filters */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem', width: '100%' }}>
+      {/* Sub-tabs header (Ingredients tab hidden while SHOW_INGREDIENTS_TAB is false) */}
+      {SHOW_INGREDIENTS_TAB && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', borderBottom: '1px solid var(--border)', paddingBottom: '0px' }}>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('menu')}
+            style={{
+              padding: '8px 16px',
+              fontSize: '0.8125rem',
+              fontWeight: activeSubTab === 'menu' ? 700 : 500,
+              color: activeSubTab === 'menu' ? '#1C2C60' : 'var(--muted-foreground)',
+              backgroundColor: activeSubTab === 'menu' ? 'var(--card)' : 'transparent',
+              border: '1px solid',
+              borderColor: activeSubTab === 'menu' ? 'var(--border) var(--border) var(--card) var(--border)' : 'transparent',
+              marginBottom: '-1px',
+              cursor: 'pointer',
+            }}
+          >
+            App Menu ({menuItems.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('ingredients')}
+            style={{
+              padding: '8px 16px',
+              fontSize: '0.8125rem',
+              fontWeight: activeSubTab === 'ingredients' ? 700 : 500,
+              color: activeSubTab === 'ingredients' ? '#1C2C60' : 'var(--muted-foreground)',
+              backgroundColor: activeSubTab === 'ingredients' ? 'var(--card)' : 'transparent',
+              border: '1px solid',
+              borderColor: activeSubTab === 'ingredients' ? 'var(--border) var(--border) var(--card) var(--border)' : 'transparent',
+              marginBottom: '-1px',
+              cursor: 'pointer',
+            }}
+          >
+            Raw Ingredients &amp; Stock ({inventory.length})
+          </button>
+        </div>
+      )}
+
+      {(!SHOW_INGREDIENTS_TAB || activeSubTab === 'menu') ? (
+        <AppMenuTab
+          menuItems={menuItems}
+          menuTableReady={menuTableReady}
+          isLoadingMenu={isLoadingMenu}
+          onCreateMenuItem={onCreateMenuItem}
+          onUpdateMenuItem={onUpdateMenuItem}
+          onDeleteMenuItem={onDeleteMenuItem}
+          onSeedDefaultMenu={onSeedDefaultMenu}
+          onRefreshMenu={onRefreshMenu}
+          triggerToast={triggerToast}
+        />
+      ) : (
+        <>
+          {/* Category & Location Filters */}
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -514,6 +590,8 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
           </button>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

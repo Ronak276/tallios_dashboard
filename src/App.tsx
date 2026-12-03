@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react';
 import type { 
-  InventoryItem, KioskOrder, StockAdjustmentLog, 
+  AppMenuItem, InventoryItem, KioskOrder, StockAdjustmentLog, 
   LocationId, LocationInfo, LoyaltyMember, PurchaseOrder, PaymentTransaction, CustomerUser 
 } from './types';
 import { 
   INITIAL_INVENTORY,
   RECENT_LOGS, LOYALTY_MEMBERS, INITIAL_PURCHASE_ORDERS, INITIAL_PAYMENTS 
 } from './data/mockData';
+import { DEFAULT_APP_MENU } from './data/defaultAppMenu';
 import { supabase } from './lib/supabase';
 import { mapDbLocation } from './lib/locationUtils';
 
@@ -89,6 +90,9 @@ export function App() {
   });
   const [customers, setCustomers] = useState<CustomerUser[]>([]);
   const [locations, setLocations] = useState<LocationInfo[]>([]);
+  const [menuItems, setMenuItems] = useState<AppMenuItem[]>(DEFAULT_APP_MENU);
+  const [menuTableReady, setMenuTableReady] = useState(true);
+  const [isLoadingMenu, setIsLoadingMenu] = useState(false);
 
   // Persistence for inventory & logs
   useEffect(() => {
@@ -239,7 +243,162 @@ export function App() {
     };
   }, []);
 
-  // Handlers
+  // Supabase Database Real-time Sync for App Menu (menu_items)
+  const mapDbMenuItem = (d: any): AppMenuItem => ({
+    id: d.id,
+    name: d.name,
+    description: d.description || '',
+    price: Number(d.price || 0),
+    image: d.image || '',
+    menuMode: d.menu_mode === 'shop' ? 'shop' : 'pickup',
+    category: d.category || 'coffee-espresso',
+    popular: Boolean(d.popular),
+    isAvailable: d.is_available !== false,
+    customizations: Array.isArray(d.customizations) ? d.customizations : [],
+    sortOrder: Number(d.sort_order || 0),
+    createdAt: d.created_at,
+    updatedAt: d.updated_at,
+  });
+
+  const fetchMenuItems = async () => {
+    setIsLoadingMenu(true);
+    try {
+      const { data, error } = await supabase
+        .from('menu_items')
+        .select('*')
+        .order('sort_order', { ascending: true })
+        .order('name', { ascending: true });
+      if (error) {
+        console.warn('Supabase menu_items fetch note:', error.message);
+        setMenuTableReady(false);
+        return;
+      }
+      setMenuTableReady(true);
+      if (data && data.length > 0) {
+        setMenuItems(data.map(mapDbMenuItem));
+      } else {
+        setMenuItems([]);
+      }
+    } catch (err) {
+      console.warn('Supabase menu_items fetch error:', err);
+      setMenuTableReady(false);
+    } finally {
+      setIsLoadingMenu(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchMenuItems();
+
+    const channel = supabase
+      .channel('realtime_menu_items_sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_items' }, (payload) => {
+        if (payload.eventType === 'INSERT') {
+          const created = mapDbMenuItem(payload.new);
+          setMenuItems(prev => prev.some(m => m.id === created.id) ? prev : [...prev, created]);
+        } else if (payload.eventType === 'UPDATE') {
+          const updated = mapDbMenuItem(payload.new);
+          setMenuItems(prev => prev.map(m => m.id === updated.id ? updated : m));
+        } else if (payload.eventType === 'DELETE') {
+          setMenuItems(prev => prev.filter(m => m.id !== payload.old.id));
+        }
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
+  const handleCreateMenuItem = async (item: AppMenuItem) => {
+    const payload = {
+      id: item.id,
+      name: item.name,
+      description: item.description,
+      price: item.price,
+      image: item.image,
+      menu_mode: item.menuMode,
+      category: item.category,
+      popular: item.popular,
+      is_available: item.isAvailable,
+      customizations: item.customizations,
+      sort_order: item.sortOrder,
+    };
+    const { data, error } = await supabase.from('menu_items').insert([payload]).select().single();
+    if (error) {
+      triggerToast(`Failed to add item: ${error.message}`);
+      return;
+    }
+    if (data) {
+      const created = mapDbMenuItem(data);
+      setMenuItems(prev => prev.some(m => m.id === created.id) ? prev : [...prev, created]);
+      triggerToast(`Added "${created.name}" to App Menu`);
+    }
+  };
+
+  const handleUpdateMenuItem = async (item: AppMenuItem) => {
+    const payload = {
+      name: item.name,
+      description: item.description,
+      price: item.price,
+      image: item.image,
+      menu_mode: item.menuMode,
+      category: item.category,
+      popular: item.popular,
+      is_available: item.isAvailable,
+      customizations: item.customizations,
+      updated_at: new Date().toISOString(),
+    };
+    const { data, error } = await supabase
+      .from('menu_items')
+      .update(payload)
+      .eq('id', item.id)
+      .select()
+      .single();
+    if (error) {
+      triggerToast(`Failed to update item: ${error.message}`);
+      return;
+    }
+    if (data) {
+      const saved = mapDbMenuItem(data);
+      setMenuItems(prev => prev.map(m => m.id === saved.id ? saved : m));
+      triggerToast(`Updated "${saved.name}"`);
+    }
+  };
+
+  const handleDeleteMenuItem = async (id: string) => {
+    const target = menuItems.find(m => m.id === id);
+    const { error } = await supabase.from('menu_items').delete().eq('id', id);
+    if (error) {
+      triggerToast(`Failed to delete item: ${error.message}`);
+      return;
+    }
+    setMenuItems(prev => prev.filter(m => m.id !== id));
+    triggerToast(`Removed "${target?.name || 'item'}" from App Menu`);
+  };
+
+  const handleSeedDefaultMenu = async () => {
+    const rows = DEFAULT_APP_MENU.map(item => ({
+      id: item.id,
+      name: item.name,
+      description: item.description,
+      price: item.price,
+      image: item.image,
+      menu_mode: item.menuMode,
+      category: item.category,
+      popular: item.popular,
+      is_available: item.isAvailable,
+      customizations: item.customizations,
+      sort_order: item.sortOrder,
+    }));
+    const { error } = await supabase.from('menu_items').upsert(rows, { onConflict: 'id', ignoreDuplicates: true });
+    if (error) {
+      triggerToast(`Failed to import menu: ${error.message}`);
+      return;
+    }
+    await fetchMenuItems();
+    triggerToast(`Imported ${rows.length} default menu items to Supabase`);
+  };
   const handleCreateLocation = async (newLocation: LocationInfo) => {
     const fullPayload = {
       id: newLocation.id,
@@ -520,6 +679,14 @@ export function App() {
                 setShowTransferModal(true);
               }}
               triggerToast={triggerToast}
+              menuItems={menuItems}
+              menuTableReady={menuTableReady}
+              isLoadingMenu={isLoadingMenu}
+              onCreateMenuItem={handleCreateMenuItem}
+              onUpdateMenuItem={handleUpdateMenuItem}
+              onDeleteMenuItem={handleDeleteMenuItem}
+              onSeedDefaultMenu={handleSeedDefaultMenu}
+              onRefreshMenu={fetchMenuItems}
             />
           )}
 

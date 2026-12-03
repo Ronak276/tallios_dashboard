@@ -21,7 +21,7 @@ export function Header({
       case 'dashboard':
         return 'Overview';
       case 'inventory':
-        return 'Raw Ingredients & Stock';
+        return 'Inventory & Menu';
       case 'orders':
         return 'Orders';
       case 'trucks':
