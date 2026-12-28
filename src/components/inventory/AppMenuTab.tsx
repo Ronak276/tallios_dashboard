@@ -89,7 +89,14 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
   const [pendingImageFile, setPendingImageFile] = useState<File | null>(null);
   const [pendingImagePreview, setPendingImagePreview] = useState<string>('');
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
-  const [formErrors, setFormErrors] = useState<{ name?: string; price?: string; description?: string; image?: string }>({});
+  const [formErrors, setFormErrors] = useState<{
+    name?: string;
+    mode?: string;
+    category?: string;
+    price?: string;
+    description?: string;
+    image?: string;
+  }>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // View Details Modal State
@@ -117,8 +124,8 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
   const [formDescription, setFormDescription] = useState('');
   const [formPrice, setFormPrice] = useState('5.00');
   const [formImage, setFormImage] = useState('');
-  const [formMode, setFormMode] = useState<MenuMode>('pickup');
-  const [formCategory, setFormCategory] = useState<string>('coffee-espresso');
+  const [formMode, setFormMode] = useState<'' | MenuMode>('');
+  const [formCategory, setFormCategory] = useState<string>('');
   const [formPopular, setFormPopular] = useState(false);
   const [formAvailable, setFormAvailable] = useState(true);
   const [formModifiers, setFormModifiers] = useState<Record<string, boolean>>({
@@ -196,11 +203,11 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
     setFormDescription('');
     setFormPrice('');
     setFormImage('');
-    setFormMode('pickup');
-    setFormCategory(pickupCategories[0]?.id || 'coffee-espresso');
+    setFormMode('');
+    setFormCategory('');
     setFormPopular(false);
     setFormAvailable(true);
-    setFormModifiers({ size: true, milk: false, grind: false, amount: false });
+    setFormModifiers({ size: false, milk: false, grind: false, amount: false });
     setPendingImageFile(null);
     setPendingImagePreview('');
     setFormErrors({});
@@ -230,18 +237,21 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
     setIsDrawerOpen(true);
   };
 
-  const handleModeChangeInForm = (nextMode: MenuMode) => {
+  const handleModeChangeInForm = (nextMode: '' | MenuMode) => {
     setFormMode(nextMode);
+    if (formErrors.mode) setFormErrors((p) => ({ ...p, mode: undefined }));
     if (nextMode === 'pickup') {
       if (!pickupCategories.some((c) => c.id === formCategory)) {
-        setFormCategory(pickupCategories[0]?.id || 'coffee-espresso');
+        setFormCategory('');
       }
       setFormModifiers((prev) => ({ ...prev, grind: false, amount: false }));
-    } else {
+    } else if (nextMode === 'shop') {
       if (!shopCategories.some((c) => c.id === formCategory)) {
-        setFormCategory(shopCategories[0]?.id || 'all-roasts');
+        setFormCategory('');
       }
       setFormModifiers((prev) => ({ ...prev, size: false, milk: false }));
+    } else {
+      setFormCategory('');
     }
   };
 
@@ -363,7 +373,14 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
 
   const handleSaveForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    const nextErrors: { name?: string; price?: string; description?: string; image?: string } = {};
+    const nextErrors: {
+      name?: string;
+      mode?: string;
+      category?: string;
+      price?: string;
+      description?: string;
+      image?: string;
+    } = {};
     const cleanName = formName.trim();
     if (!cleanName) {
       nextErrors.name = 'Item name is required.';
@@ -373,7 +390,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
       nextErrors.name = 'Item name must be 60 characters or less.';
     } else if (!/[A-Za-z]/.test(cleanName) || !/^[A-Za-z0-9\s'&().,-]+$/.test(cleanName)) {
       nextErrors.name = 'Use valid letters/numbers without special symbols.';
-    } else {
+    } else if (formMode && formCategory) {
       const isDuplicate = menuItems.some(
         (m) =>
           m.id !== editingItem?.id &&
@@ -384,6 +401,13 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
       if (isDuplicate) {
         nextErrors.name = `An item named "${cleanName}" already exists in this category.`;
       }
+    }
+
+    if (!formMode) {
+      nextErrors.mode = 'Please select an app section.';
+    }
+    if (!formCategory) {
+      nextErrors.category = 'Please select a category.';
     }
 
     const parsedPrice = Number.parseFloat(formPrice);
@@ -443,6 +467,8 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
         finalImageUrl ||
         'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?w=600&auto=format&fit=crop&q=80';
 
+      const resolvedMode: MenuMode = formMode === 'shop' ? 'shop' : 'pickup';
+
       if (editingItem) {
         await onUpdateMenuItem({
           ...editingItem,
@@ -450,7 +476,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
           description: formDescription.trim(),
           price: Number(parsedPrice.toFixed(2)),
           image: resolvedImage,
-          menuMode: formMode,
+          menuMode: resolvedMode,
           category: formCategory,
           popular: formPopular,
           isAvailable: formAvailable,
@@ -463,7 +489,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
           description: formDescription.trim(),
           price: Number(parsedPrice.toFixed(2)),
           image: resolvedImage,
-          menuMode: formMode,
+          menuMode: resolvedMode,
           category: formCategory,
           popular: formPopular,
           isAvailable: formAvailable,
@@ -1214,13 +1240,19 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                   </label>
                   <select
                     value={formMode}
-                    onChange={(e) => handleModeChangeInForm(e.target.value as MenuMode)}
+                    onChange={(e) => handleModeChangeInForm(e.target.value as '' | MenuMode)}
                     className="rrm-input"
-                    style={{ width: '100%' }}
+                    style={{ width: '100%', borderColor: formErrors.mode ? '#DC2626' : undefined }}
                   >
+                    <option value="">Select section...</option>
                     <option value="pickup">Order Pickup</option>
                     <option value="shop">Shop Coffee Beans</option>
                   </select>
+                  {formErrors.mode && (
+                    <span style={{ display: 'block', fontSize: '0.72rem', color: '#DC2626', fontWeight: 600, marginTop: '4px' }}>
+                      {formErrors.mode}
+                    </span>
+                  )}
                 </div>
 
                 <div>
@@ -1254,16 +1286,31 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                 </label>
                 <select
                   value={formCategory}
-                  onChange={(e) => setFormCategory(e.target.value)}
+                  disabled={!formMode}
+                  onChange={(e) => {
+                    setFormCategory(e.target.value);
+                    if (formErrors.category) setFormErrors((p) => ({ ...p, category: undefined }));
+                  }}
                   className="rrm-input"
-                  style={{ width: '100%' }}
+                  style={{
+                    width: '100%',
+                    borderColor: formErrors.category ? '#DC2626' : undefined,
+                    opacity: !formMode ? 0.65 : 1,
+                    cursor: !formMode ? 'not-allowed' : 'pointer',
+                  }}
                 >
-                  {(formMode === 'pickup' ? pickupCategories : shopCategories).map((cat) => (
+                  <option value="">{formMode ? 'Select category...' : 'Select app section first...'}</option>
+                  {(formMode === 'pickup' ? pickupCategories : formMode === 'shop' ? shopCategories : []).map((cat) => (
                     <option key={cat.id} value={cat.id}>
                       {cat.name}
                     </option>
                   ))}
                 </select>
+                {formErrors.category && (
+                  <span style={{ display: 'block', fontSize: '0.72rem', color: '#DC2626', fontWeight: 600, marginTop: '4px' }}>
+                    {formErrors.category}
+                  </span>
+                )}
               </div>
 
               <div>
