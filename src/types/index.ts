@@ -144,6 +144,15 @@ export interface CustomerUser {
 
 export type MenuMode = 'pickup' | 'shop';
 
+export interface MenuCategory {
+  id: string;
+  name: string;
+  menuMode: MenuMode;
+  sortOrder: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface MenuCustomizationOption {
   id: string;
   name: string;

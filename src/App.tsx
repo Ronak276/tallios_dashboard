@@ -1,13 +1,13 @@
 import { useState, useEffect } from 'react';
 import type { 
   AppMenuItem, InventoryItem, KioskOrder, StockAdjustmentLog, 
-  LocationId, LocationInfo, LoyaltyMember, PurchaseOrder, PaymentTransaction, CustomerUser 
+  LocationId, LocationInfo, LoyaltyMember, PurchaseOrder, PaymentTransaction, CustomerUser, MenuCategory
 } from './types';
 import { 
   INITIAL_INVENTORY,
   RECENT_LOGS, LOYALTY_MEMBERS, INITIAL_PURCHASE_ORDERS, INITIAL_PAYMENTS 
 } from './data/mockData';
-import { DEFAULT_APP_MENU } from './data/defaultAppMenu';
+import { DEFAULT_APP_MENU, PICKUP_CATEGORIES, SHOP_CATEGORIES } from './data/defaultAppMenu';
 import { supabase } from './lib/supabase';
 import { mapDbLocation } from './lib/locationUtils';
 
@@ -93,6 +93,11 @@ export function App() {
   const [menuItems, setMenuItems] = useState<AppMenuItem[]>(DEFAULT_APP_MENU);
   const [menuTableReady, setMenuTableReady] = useState(true);
   const [isLoadingMenu, setIsLoadingMenu] = useState(false);
+  const [menuCategories, setMenuCategories] = useState<MenuCategory[]>(() => [
+    ...PICKUP_CATEGORIES.map((c, idx) => ({ id: c.id, name: c.name, menuMode: 'pickup' as const, sortOrder: idx + 1 })),
+    ...SHOP_CATEGORIES.map((c, idx) => ({ id: c.id, name: c.name, menuMode: 'shop' as const, sortOrder: PICKUP_CATEGORIES.length + idx + 1 })),
+  ]);
+  const [categoriesTableReady, setCategoriesTableReady] = useState(true);
 
   // Persistence for inventory & logs
   useEffect(() => {
@@ -399,6 +404,115 @@ export function App() {
     await fetchMenuItems();
     triggerToast(`Imported ${rows.length} default menu items to Supabase`);
   };
+
+  // Supabase Database Real-time Sync for Menu Categories (menu_categories)
+  const mapDbCategory = (d: any): MenuCategory => ({
+    id: d.id,
+    name: d.name,
+    menuMode: d.menu_mode === 'shop' ? 'shop' : 'pickup',
+    sortOrder: Number(d.sort_order || 0),
+    createdAt: d.created_at,
+    updatedAt: d.updated_at,
+  });
+
+  useEffect(() => {
+    const fetchCategories = async () => {
+      try {
+        const { data, error } = await supabase
+          .from('menu_categories')
+          .select('*')
+          .order('sort_order', { ascending: true })
+          .order('name', { ascending: true });
+        if (error) {
+          console.warn('Supabase menu_categories fetch note:', error.message);
+          setCategoriesTableReady(false);
+          return;
+        }
+        setCategoriesTableReady(true);
+        if (data && data.length > 0) {
+          setMenuCategories(data.map(mapDbCategory));
+        }
+      } catch (err) {
+        console.warn('Supabase menu_categories fetch error:', err);
+        setCategoriesTableReady(false);
+      }
+    };
+
+    fetchCategories();
+
+    const channel = supabase
+      .channel('realtime_menu_categories_sync')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_categories' }, (payload) => {
+        if (payload.eventType === 'INSERT') {
+          const created = mapDbCategory(payload.new);
+          setMenuCategories(prev => prev.some(c => c.id === created.id) ? prev : [...prev, created]);
+        } else if (payload.eventType === 'UPDATE') {
+          const updated = mapDbCategory(payload.new);
+          setMenuCategories(prev => prev.map(c => c.id === updated.id ? updated : c));
+        } else if (payload.eventType === 'DELETE') {
+          setMenuCategories(prev => prev.filter(c => c.id !== payload.old.id));
+        }
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
+  const handleCreateCategory = async (category: MenuCategory) => {
+    const payload = {
+      id: category.id,
+      name: category.name,
+      menu_mode: category.menuMode,
+      sort_order: category.sortOrder,
+    };
+    const { data, error } = await supabase.from('menu_categories').insert([payload]).select().single();
+    if (error) {
+      triggerToast(`Failed to create category: ${error.message}`);
+      return;
+    }
+    if (data) {
+      const created = mapDbCategory(data);
+      setMenuCategories(prev => prev.some(c => c.id === created.id) ? prev : [...prev, created]);
+      triggerToast(`Added category "${created.name}"`);
+    }
+  };
+
+  const handleUpdateCategory = async (category: MenuCategory) => {
+    const payload = {
+      name: category.name,
+      menu_mode: category.menuMode,
+      sort_order: category.sortOrder,
+      updated_at: new Date().toISOString(),
+    };
+    const { data, error } = await supabase
+      .from('menu_categories')
+      .update(payload)
+      .eq('id', category.id)
+      .select()
+      .single();
+    if (error) {
+      triggerToast(`Failed to update category: ${error.message}`);
+      return;
+    }
+    if (data) {
+      const saved = mapDbCategory(data);
+      setMenuCategories(prev => prev.map(c => c.id === saved.id ? saved : c));
+      triggerToast(`Renamed category to "${saved.name}"`);
+    }
+  };
+
+  const handleDeleteCategory = async (id: string) => {
+    const target = menuCategories.find(c => c.id === id);
+    const { error } = await supabase.from('menu_categories').delete().eq('id', id);
+    if (error) {
+      triggerToast(`Failed to delete category: ${error.message}`);
+      return;
+    }
+    setMenuCategories(prev => prev.filter(c => c.id !== id));
+    triggerToast(`Deleted category "${target?.name || id}"`);
+  };
   const handleCreateLocation = async (newLocation: LocationInfo) => {
     const fullPayload = {
       id: newLocation.id,
@@ -687,6 +801,11 @@ export function App() {
               onDeleteMenuItem={handleDeleteMenuItem}
               onSeedDefaultMenu={handleSeedDefaultMenu}
               onRefreshMenu={fetchMenuItems}
+              menuCategories={menuCategories}
+              categoriesTableReady={categoriesTableReady}
+              onCreateCategory={handleCreateCategory}
+              onUpdateCategory={handleUpdateCategory}
+              onDeleteCategory={handleDeleteCategory}
             />
           )}
 

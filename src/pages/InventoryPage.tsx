@@ -1,5 +1,5 @@
 import React from 'react';
-import type { AppMenuItem, InventoryItem, LocationId, LocationInfo } from '../types';
+import type { AppMenuItem, InventoryItem, LocationId, LocationInfo, MenuCategory } from '../types';
 import { getLocationName, resolveLocationId } from '../lib/locationUtils';
 import { AppMenuTab } from '../components/inventory/AppMenuTab';
 import { 
@@ -36,6 +36,12 @@ interface InventoryPageProps {
   onDeleteMenuItem?: (id: string) => Promise<void>;
   onSeedDefaultMenu?: () => Promise<void>;
   onRefreshMenu?: () => Promise<void>;
+  // Dynamic Menu Categories (Supabase menu_categories)
+  menuCategories?: MenuCategory[];
+  categoriesTableReady?: boolean;
+  onCreateCategory?: (cat: MenuCategory) => Promise<void>;
+  onUpdateCategory?: (cat: MenuCategory) => Promise<void>;
+  onDeleteCategory?: (id: string) => Promise<void>;
 }
 
 export const InventoryPage: React.FC<InventoryPageProps> = ({
@@ -64,6 +70,11 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
   onDeleteMenuItem = async () => {},
   onSeedDefaultMenu = async () => {},
   onRefreshMenu = async () => {},
+  menuCategories = [],
+  categoriesTableReady = false,
+  onCreateCategory = async () => {},
+  onUpdateCategory = async () => {},
+  onDeleteCategory = async () => {},
 }) => {
   const [activeSubTab, setActiveSubTab] = React.useState<'menu' | 'ingredients'>('menu');
   const [inventoryViewMode, setInventoryViewMode] = React.useState<'table' | 'card'>('table');
@@ -164,6 +175,12 @@ export const InventoryPage: React.FC<InventoryPageProps> = ({
           onDeleteMenuItem={onDeleteMenuItem}
           onSeedDefaultMenu={onSeedDefaultMenu}
           onRefreshMenu={onRefreshMenu}
+          menuCategories={menuCategories}
+          categoriesTableReady={categoriesTableReady}
+          isAdmin={isAdmin}
+          onCreateCategory={onCreateCategory}
+          onUpdateCategory={onUpdateCategory}
+          onDeleteCategory={onDeleteCategory}
           triggerToast={triggerToast}
         />
       ) : (

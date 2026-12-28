@@ -1,7 +1,6 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import type { AppMenuItem, MenuCustomization, MenuMode } from '../../types';
+import type { AppMenuItem, MenuCategory, MenuCustomization, MenuMode } from '../../types';
 import {
-  ALL_MENU_CATEGORY_LABELS,
   GIFT_AMOUNT_MODIFIER,
   GRIND_MODIFIER,
   MILK_MODIFIER,
@@ -31,6 +30,12 @@ interface AppMenuTabProps {
   onDeleteMenuItem: (id: string) => Promise<void>;
   onSeedDefaultMenu: () => Promise<void>;
   onRefreshMenu: () => Promise<void>;
+  menuCategories?: MenuCategory[];
+  categoriesTableReady?: boolean;
+  isAdmin?: boolean;
+  onCreateCategory?: (cat: MenuCategory) => Promise<void>;
+  onUpdateCategory?: (cat: MenuCategory) => Promise<void>;
+  onDeleteCategory?: (id: string) => Promise<void>;
   triggerToast: (msg: string) => void;
 }
 
@@ -56,6 +61,12 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
   onDeleteMenuItem,
   onSeedDefaultMenu,
   onRefreshMenu,
+  menuCategories = [],
+  categoriesTableReady = true,
+  isAdmin = true,
+  onCreateCategory = async () => {},
+  onUpdateCategory = async () => {},
+  onDeleteCategory = async () => {},
   triggerToast,
 }) => {
   const [modeFilter, setModeFilter] = useState<'all' | MenuMode>('all');
@@ -69,6 +80,19 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<AppMenuItem | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Delete Confirmation Modal State
+  const [itemToDelete, setItemToDelete] = useState<AppMenuItem | null>(null);
+  const [isDeletingItem, setIsDeletingItem] = useState(false);
+
+  // Manage Categories Modal State
+  const [isCatModalOpen, setIsCatModalOpen] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatMode, setNewCatMode] = useState<MenuMode>('pickup');
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [editingCatName, setEditingCatName] = useState('');
+  const [editingCatMode, setEditingCatMode] = useState<MenuMode>('pickup');
+  const [isSavingCat, setIsSavingCat] = useState(false);
 
   // Form fields
   const [formName, setFormName] = useState('');
@@ -92,11 +116,37 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
     return () => window.removeEventListener('click', close);
   }, []);
 
+  const effectiveCategories = useMemo<MenuCategory[]>(() => {
+    if (menuCategories.length > 0) return menuCategories;
+    return [
+      ...PICKUP_CATEGORIES.map((c, idx) => ({ id: c.id, name: c.name, menuMode: 'pickup' as const, sortOrder: idx + 1 })),
+      ...SHOP_CATEGORIES.map((c, idx) => ({ id: c.id, name: c.name, menuMode: 'shop' as const, sortOrder: PICKUP_CATEGORIES.length + idx + 1 })),
+    ];
+  }, [menuCategories]);
+
+  const pickupCategories = useMemo(
+    () => effectiveCategories.filter((c) => c.menuMode === 'pickup'),
+    [effectiveCategories]
+  );
+
+  const shopCategories = useMemo(
+    () => effectiveCategories.filter((c) => c.menuMode === 'shop'),
+    [effectiveCategories]
+  );
+
+  const categoryLabelMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const c of effectiveCategories) {
+      map[c.id] = c.name;
+    }
+    return map;
+  }, [effectiveCategories]);
+
   const availableCategoriesForFilter = useMemo(() => {
-    if (modeFilter === 'pickup') return [...PICKUP_CATEGORIES];
-    if (modeFilter === 'shop') return [...SHOP_CATEGORIES];
-    return [...PICKUP_CATEGORIES, ...SHOP_CATEGORIES];
-  }, [modeFilter]);
+    if (modeFilter === 'pickup') return pickupCategories;
+    if (modeFilter === 'shop') return shopCategories;
+    return effectiveCategories;
+  }, [modeFilter, pickupCategories, shopCategories, effectiveCategories]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -110,10 +160,10 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
         !q ||
         item.name.toLowerCase().includes(q) ||
         item.description.toLowerCase().includes(q) ||
-        (ALL_MENU_CATEGORY_LABELS[item.category] || item.category).toLowerCase().includes(q);
+        (categoryLabelMap[item.category] || item.category).toLowerCase().includes(q);
       return matchMode && matchCat && matchAvail && matchSearch;
     });
-  }, [menuItems, modeFilter, categoryFilter, availabilityFilter, searchQuery]);
+  }, [menuItems, modeFilter, categoryFilter, availabilityFilter, searchQuery, categoryLabelMap]);
 
   const openAddDrawer = () => {
     setEditingItem(null);
@@ -122,7 +172,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
     setFormPrice('6.00');
     setFormImage('https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?w=600&auto=format&fit=crop&q=80');
     setFormMode('pickup');
-    setFormCategory('coffee-espresso');
+    setFormCategory(pickupCategories[0]?.id || 'coffee-espresso');
     setFormPopular(false);
     setFormAvailable(true);
     setFormModifiers({ size: true, milk: false, grind: false, amount: false });
@@ -152,15 +202,75 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
   const handleModeChangeInForm = (nextMode: MenuMode) => {
     setFormMode(nextMode);
     if (nextMode === 'pickup') {
-      if (!PICKUP_CATEGORIES.some((c) => c.id === formCategory)) {
-        setFormCategory('coffee-espresso');
+      if (!pickupCategories.some((c) => c.id === formCategory)) {
+        setFormCategory(pickupCategories[0]?.id || 'coffee-espresso');
       }
       setFormModifiers((prev) => ({ ...prev, grind: false, amount: false }));
     } else {
-      if (!SHOP_CATEGORIES.some((c) => c.id === formCategory)) {
-        setFormCategory('all-roasts');
+      if (!shopCategories.some((c) => c.id === formCategory)) {
+        setFormCategory(shopCategories[0]?.id || 'all-roasts');
       }
       setFormModifiers((prev) => ({ ...prev, size: false, milk: false }));
+    }
+  };
+
+  const handleAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newCatName.trim();
+    if (!clean) {
+      triggerToast('Category name is required');
+      return;
+    }
+    const baseId = clean
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'category';
+    const id = effectiveCategories.some((c) => c.id === baseId)
+      ? `${baseId}-${Date.now().toString(36).slice(-4)}`
+      : baseId;
+    setIsSavingCat(true);
+    try {
+      await onCreateCategory({
+        id,
+        name: clean,
+        menuMode: newCatMode,
+        sortOrder: effectiveCategories.length + 1,
+      });
+      setNewCatName('');
+    } finally {
+      setIsSavingCat(false);
+    }
+  };
+
+  const handleSaveCategoryRename = async (cat: MenuCategory) => {
+    const clean = editingCatName.trim();
+    if (!clean) {
+      triggerToast('Category name cannot be empty');
+      return;
+    }
+    setIsSavingCat(true);
+    try {
+      await onUpdateCategory({ ...cat, name: clean, menuMode: editingCatMode });
+      setEditingCatId(null);
+      setEditingCatName('');
+    } finally {
+      setIsSavingCat(false);
+    }
+  };
+
+  const handleRemoveCategory = async (cat: MenuCategory) => {
+    const assignedCount = menuItems.filter((m) => m.category === cat.id).length;
+    if (assignedCount > 0) {
+      triggerToast(`Cannot delete "${cat.name}" — ${assignedCount} item(s) still use it`);
+      return;
+    }
+    setIsSavingCat(true);
+    try {
+      await onDeleteCategory(cat.id);
+      if (categoryFilter === cat.id) setCategoryFilter('all');
+    } finally {
+      setIsSavingCat(false);
     }
   };
 
@@ -423,6 +533,17 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
             </button>
           </div>
 
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setIsCatModalOpen(true)}
+              className="rrm-btn-outline"
+              style={{ height: '34px', padding: '0 12px', fontSize: '0.78rem', fontWeight: 600 }}
+            >
+              Manage Categories
+            </button>
+          )}
+
           <button
             type="button"
             onClick={openAddDrawer}
@@ -521,7 +642,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                       </td>
 
                       <td style={{ whiteSpace: 'nowrap', fontSize: '0.75rem', color: 'var(--foreground)' }}>
-                        {ALL_MENU_CATEGORY_LABELS[item.category] || item.category}
+                        {categoryLabelMap[item.category] || item.category}
                       </td>
 
                       <td style={{ textAlign: 'right', fontWeight: 700, fontSize: '0.8125rem', whiteSpace: 'nowrap' }}>
@@ -650,9 +771,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                                 type="button"
                                 onClick={() => {
                                   setOpenDropdownId(null);
-                                  if (confirm(`Delete "${item.name}" from the app menu?`)) {
-                                    onDeleteMenuItem(item.id);
-                                  }
+                                  setItemToDelete(item);
                                 }}
                                 style={{
                                   padding: '7px 12px',
@@ -702,7 +821,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                       <span style={{ fontWeight: 700, fontSize: '0.85rem', color: '#1C2C60' }}>{money.format(item.price)}</span>
                     </div>
                     <div style={{ fontSize: '0.7rem', color: 'var(--muted-foreground)', marginTop: '2px' }}>
-                      {ALL_MENU_CATEGORY_LABELS[item.category] || item.category}
+                      {categoryLabelMap[item.category] || item.category}
                     </div>
                   </div>
                 </div>
@@ -720,7 +839,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        if (confirm(`Delete "${item.name}"?`)) onDeleteMenuItem(item.id);
+                        setItemToDelete(item);
                       }}
                       className="rrm-btn-outline"
                       style={{ padding: '3px 8px', fontSize: '0.7rem', color: '#ef4444', borderColor: '#ef4444' }}
@@ -835,7 +954,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                   className="rrm-input"
                   style={{ width: '100%' }}
                 >
-                  {(formMode === 'pickup' ? PICKUP_CATEGORIES : SHOP_CATEGORIES).map((cat) => (
+                  {(formMode === 'pickup' ? pickupCategories : shopCategories).map((cat) => (
                     <option key={cat.id} value={cat.id}>
                       {cat.name}
                     </option>
@@ -953,6 +1072,285 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {/* Delete Item Confirmation Modal */}
+      {itemToDelete && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.55)',
+            zIndex: 1150,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+          }}
+          onClick={() => !isDeletingItem && setItemToDelete(null)}
+        >
+          <div
+            style={{
+              width: '350px',
+              maxWidth: '100%',
+              backgroundColor: 'var(--card)',
+              border: '1px solid var(--border)',
+              boxShadow: '0 16px 24px -6px rgba(0, 0, 0, 0.2)',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ padding: '0.75rem 1rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '7px', color: '#DC2626' }}>
+                <Trash2 size={15} />
+                <h3 style={{ fontSize: '0.875rem', fontWeight: 700, margin: 0, color: 'var(--foreground)' }}>
+                  Delete Menu Item
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={isDeletingItem}
+                onClick={() => setItemToDelete(null)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted-foreground)' }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div style={{ padding: '0.85rem 1rem', fontSize: '0.8rem', color: 'var(--foreground)', lineHeight: 1.45 }}>
+              Delete <strong>&ldquo;{itemToDelete.name}&rdquo;</strong> from the app menu? This cannot be undone.
+            </div>
+
+            <div style={{ padding: '0.65rem 1rem', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end', gap: '8px', backgroundColor: 'var(--muted)' }}>
+              <button
+                type="button"
+                disabled={isDeletingItem}
+                onClick={() => setItemToDelete(null)}
+                className="rrm-btn-outline"
+                style={{ height: '30px', padding: '0 12px', fontSize: '0.75rem', fontWeight: 600 }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingItem}
+                onClick={async () => {
+                  setIsDeletingItem(true);
+                  try {
+                    await onDeleteMenuItem(itemToDelete.id);
+                    setItemToDelete(null);
+                  } finally {
+                    setIsDeletingItem(false);
+                  }
+                }}
+                style={{
+                  height: '30px',
+                  padding: '0 14px',
+                  fontSize: '0.75rem',
+                  fontWeight: 700,
+                  backgroundColor: '#DC2626',
+                  color: '#ffffff',
+                  border: 'none',
+                  cursor: isDeletingItem ? 'not-allowed' : 'pointer',
+                  opacity: isDeletingItem ? 0.7 : 1,
+                }}
+              >
+                {isDeletingItem ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Manage Categories Modal */}
+      {isCatModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(15, 23, 42, 0.5)',
+            zIndex: 1100,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+          }}
+          onClick={() => setIsCatModalOpen(false)}
+        >
+          <div
+            style={{
+              width: '560px',
+              maxWidth: '100%',
+              maxHeight: '85vh',
+              backgroundColor: 'var(--card)',
+              border: '1px solid var(--border)',
+              display: 'flex',
+              flexDirection: 'column',
+              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ padding: '1rem 1.25rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h3 style={{ fontSize: '0.95rem', fontWeight: 700, margin: 0 }}>Manage Menu Categories</h3>
+                <p style={{ fontSize: '0.75rem', color: 'var(--muted-foreground)', margin: '2px 0 0 0' }}>
+                  Global categories shared across all locations
+                </p>
+              </div>
+              <button type="button" onClick={() => setIsCatModalOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted-foreground)' }}>
+                <X size={18} />
+              </button>
+            </div>
+
+            {!categoriesTableReady && (
+              <div style={{ padding: '0.65rem 1.25rem', backgroundColor: '#FEF3C7', color: '#92400E', fontSize: '0.75rem', borderBottom: '1px solid #FDE68A' }}>
+                Note: Run the <code>menu_categories</code> SQL migration in Supabase to persist category changes.
+              </div>
+            )}
+
+            <form onSubmit={handleAddCategory} style={{ padding: '0.85rem 1.25rem', borderBottom: '1px solid var(--border)', display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <input
+                type="text"
+                value={newCatName}
+                onChange={(e) => setNewCatName(e.target.value)}
+                placeholder="New category name (e.g. Seasonal Drinks)"
+                className="rrm-input"
+                style={{ flex: 1, height: '34px' }}
+              />
+              <select
+                value={newCatMode}
+                onChange={(e) => setNewCatMode(e.target.value as MenuMode)}
+                className="rrm-input"
+                style={{ height: '34px', fontSize: '0.78rem', fontWeight: 600 }}
+              >
+                <option value="pickup">Pickup</option>
+                <option value="shop">Shop</option>
+              </select>
+              <button type="submit" disabled={isSavingCat} className="rrm-btn-primary" style={{ height: '34px', padding: '0 14px', fontSize: '0.78rem' }}>
+                Add
+              </button>
+            </form>
+
+            <div style={{ padding: '0.75rem 1.25rem', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {effectiveCategories.map((cat) => {
+                const count = menuItems.filter((m) => m.category === cat.id).length;
+                const isEditingThis = editingCatId === cat.id;
+                return (
+                  <div
+                    key={cat.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      padding: '8px 10px',
+                      border: '1px solid var(--border)',
+                      backgroundColor: 'var(--background)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, minWidth: 0 }}>
+                      {isEditingThis ? (
+                        <>
+                          <input
+                            type="text"
+                            value={editingCatName}
+                            onChange={(e) => setEditingCatName(e.target.value)}
+                            className="rrm-input"
+                            style={{ flex: 1, height: '30px', fontSize: '0.8rem' }}
+                            autoFocus
+                          />
+                          <select
+                            value={editingCatMode}
+                            onChange={(e) => setEditingCatMode(e.target.value as MenuMode)}
+                            className="rrm-input"
+                            style={{ height: '30px', fontSize: '0.75rem', fontWeight: 600 }}
+                          >
+                            <option value="pickup">Pickup</option>
+                            <option value="shop">Shop</option>
+                          </select>
+                        </>
+                      ) : (
+                        <>
+                          <span style={{ fontSize: '0.82rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {cat.name}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: '0.68rem',
+                              fontWeight: 700,
+                              textTransform: 'uppercase',
+                              padding: '2px 6px',
+                              backgroundColor: cat.menuMode === 'pickup' ? '#EFF6FF' : '#F3E8FF',
+                              color: cat.menuMode === 'pickup' ? '#1D4ED8' : '#7E22CE',
+                            }}
+                          >
+                            {cat.menuMode}
+                          </span>
+                          <span style={{ fontSize: '0.72rem', color: 'var(--muted-foreground)' }}>
+                            ({count} items)
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      {isEditingThis ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={isSavingCat}
+                            onClick={() => handleSaveCategoryRename(cat)}
+                            className="rrm-btn-primary"
+                            style={{ height: '28px', padding: '0 10px', fontSize: '0.72rem' }}
+                          >
+                            Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingCatId(null);
+                              setEditingCatName('');
+                            }}
+                            className="rrm-btn-outline"
+                            style={{ height: '28px', padding: '0 8px', fontSize: '0.72rem' }}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingCatId(cat.id);
+                              setEditingCatName(cat.name);
+                              setEditingCatMode(cat.menuMode);
+                            }}
+                            className="rrm-btn-outline"
+                            style={{ height: '28px', padding: '0 8px', display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.72rem' }}
+                            title="Rename Category"
+                          >
+                            <Edit3 size={12} /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isSavingCat}
+                            onClick={() => handleRemoveCategory(cat)}
+                            className="rrm-btn-outline"
+                            style={{ height: '28px', padding: '0 8px', display: 'inline-flex', alignItems: 'center', color: '#DC2626', borderColor: '#FECACA', fontSize: '0.72rem' }}
+                            title={count > 0 ? 'Remove items from this category first' : 'Delete Category'}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
     </div>
