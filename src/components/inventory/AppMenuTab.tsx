@@ -89,7 +89,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
   const [pendingImageFile, setPendingImageFile] = useState<File | null>(null);
   const [pendingImagePreview, setPendingImagePreview] = useState<string>('');
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
-  const [formErrors, setFormErrors] = useState<{ name?: string; price?: string; image?: string }>({});
+  const [formErrors, setFormErrors] = useState<{ name?: string; price?: string; description?: string; image?: string }>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // View Details Modal State
@@ -194,7 +194,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
     setEditingItem(null);
     setFormName('');
     setFormDescription('');
-    setFormPrice('6.00');
+    setFormPrice('');
     setFormImage('');
     setFormMode('pickup');
     setFormCategory(pickupCategories[0]?.id || 'coffee-espresso');
@@ -363,7 +363,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
 
   const handleSaveForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    const nextErrors: { name?: string; price?: string; image?: string } = {};
+    const nextErrors: { name?: string; price?: string; description?: string; image?: string } = {};
     const cleanName = formName.trim();
     if (!cleanName) {
       nextErrors.name = 'Item name is required.';
@@ -371,6 +371,8 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
       nextErrors.name = 'Item name must be at least 2 characters.';
     } else if (cleanName.length > 60) {
       nextErrors.name = 'Item name must be 60 characters or less.';
+    } else if (!/[A-Za-z]/.test(cleanName) || !/^[A-Za-z0-9\s'&().,-]+$/.test(cleanName)) {
+      nextErrors.name = 'Use valid letters/numbers without special symbols.';
     } else {
       const isDuplicate = menuItems.some(
         (m) =>
@@ -389,6 +391,10 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
       nextErrors.price = 'Price must be greater than $0.00.';
     } else if (parsedPrice > 9999) {
       nextErrors.price = 'Price cannot exceed $9,999.00.';
+    }
+
+    if (formDescription.trim().length > 150) {
+      nextErrors.description = 'Description must be 150 characters or less.';
     }
 
     const cleanImage = formImage.trim();
@@ -473,6 +479,142 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
       setIsSaving(false);
     }
   };
+
+  const renderItemActions = (item: AppMenuItem) => (
+    <div style={{ display: 'inline-block', position: 'relative' }} onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpenDropdownId(openDropdownId === item.id ? null : item.id);
+        }}
+        style={{
+          background: 'none',
+          border: 'none',
+          padding: '4px 6px',
+          cursor: 'pointer',
+          color: 'var(--muted-foreground)',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+        title="Actions"
+      >
+        <MoreVertical size={14} />
+      </button>
+
+      {openDropdownId === item.id && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            right: 0,
+            top: '100%',
+            zIndex: 50,
+            backgroundColor: 'var(--card)',
+            border: '1px solid var(--border)',
+            minWidth: '160px',
+            boxShadow: '0 6px 18px rgba(0,0,0,0.1)',
+            padding: '4px 0',
+            display: 'flex',
+            flexDirection: 'column',
+            textAlign: 'left',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setOpenDropdownId(null);
+              setViewingItem(item);
+            }}
+            style={{
+              padding: '7px 12px',
+              fontSize: '0.75rem',
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--foreground)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              textAlign: 'left',
+            }}
+          >
+            <Eye size={13} style={{ color: '#0F766E' }} />
+            <span>View Details</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setOpenDropdownId(null);
+              openEditDrawer(item);
+            }}
+            style={{
+              padding: '7px 12px',
+              fontSize: '0.75rem',
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--foreground)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              textAlign: 'left',
+            }}
+          >
+            <Edit3 size={13} style={{ color: '#2563EB' }} />
+            <span>Edit Item</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setOpenDropdownId(null);
+              onUpdateMenuItem({ ...item, isAvailable: !item.isAvailable });
+            }}
+            style={{
+              padding: '7px 12px',
+              fontSize: '0.75rem',
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: 'var(--foreground)',
+              textAlign: 'left',
+            }}
+          >
+            {item.isAvailable ? 'Mark Sold Out / Hide' : 'Mark Available'}
+          </button>
+
+          <div style={{ height: '1px', backgroundColor: 'var(--border)', margin: '3px 0' }} />
+
+          <button
+            type="button"
+            onClick={() => {
+              setOpenDropdownId(null);
+              setItemToDelete(item);
+            }}
+            style={{
+              padding: '7px 12px',
+              fontSize: '0.75rem',
+              background: 'none',
+              border: 'none',
+              cursor: 'pointer',
+              color: '#ef4444',
+              fontWeight: 600,
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              textAlign: 'left',
+            }}
+          >
+            <Trash2 size={13} />
+            <span>Delete Item</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
 
   const pickupCount = menuItems.filter((i) => i.menuMode === 'pickup').length;
   const shopCount = menuItems.filter((i) => i.menuMode === 'shop').length;
@@ -865,139 +1007,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                         style={{ textAlign: 'center', position: 'relative' }}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div style={{ display: 'inline-block', position: 'relative' }}>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setOpenDropdownId(openDropdownId === item.id ? null : item.id);
-                            }}
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              padding: '4px 6px',
-                              cursor: 'pointer',
-                              color: 'var(--muted-foreground)',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            }}
-                            title="Actions"
-                          >
-                            <MoreVertical size={14} />
-                          </button>
-
-                          {openDropdownId === item.id && (
-                            <div
-                              onClick={(e) => e.stopPropagation()}
-                              style={{
-                                position: 'absolute',
-                                right: 0,
-                                top: '100%',
-                                zIndex: 50,
-                                backgroundColor: 'var(--card)',
-                                border: '1px solid var(--border)',
-                                minWidth: '160px',
-                                boxShadow: '0 6px 18px rgba(0,0,0,0.1)',
-                                padding: '4px 0',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                textAlign: 'left',
-                              }}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenDropdownId(null);
-                                  setViewingItem(item);
-                                }}
-                                style={{
-                                  padding: '7px 12px',
-                                  fontSize: '0.75rem',
-                                  background: 'none',
-                                  border: 'none',
-                                  cursor: 'pointer',
-                                  color: 'var(--foreground)',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '8px',
-                                  textAlign: 'left',
-                                }}
-                              >
-                                <Eye size={13} style={{ color: '#0F766E' }} />
-                                <span>View Details</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenDropdownId(null);
-                                  openEditDrawer(item);
-                                }}
-                                style={{
-                                  padding: '7px 12px',
-                                  fontSize: '0.75rem',
-                                  background: 'none',
-                                  border: 'none',
-                                  cursor: 'pointer',
-                                  color: 'var(--foreground)',
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '8px',
-                                  textAlign: 'left',
-                                }}
-                              >
-                                <Edit3 size={13} style={{ color: '#2563EB' }} />
-                                <span>Edit Item</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenDropdownId(null);
-                                  onUpdateMenuItem({ ...item, isAvailable: !item.isAvailable });
-                                }}
-                                style={{
-                                  padding: '7px 12px',
-                                  fontSize: '0.75rem',
-                                  background: 'none',
-                                  border: 'none',
-                                  cursor: 'pointer',
-                                  color: 'var(--foreground)',
-                                  textAlign: 'left',
-                                }}
-                              >
-                                {item.isAvailable ? 'Mark Sold Out / Hide' : 'Mark Available'}
-                              </button>
-
-                              <div style={{ height: '1px', backgroundColor: 'var(--border)', margin: '3px 0' }} />
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenDropdownId(null);
-                                  setItemToDelete(item);
-                                }}
-                                style={{
-                                  padding: '7px 12px',
-                                  fontSize: '0.75rem',
-                                  background: 'none',
-                                  border: 'none',
-                                  cursor: 'pointer',
-                                  color: '#ef4444',
-                                  fontWeight: 600,
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  gap: '8px',
-                                  textAlign: 'left',
-                                }}
-                              >
-                                <Trash2 size={13} />
-                                <span>Delete Item</span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
+                        {renderItemActions(item)}
                       </td>
                     </tr>
                   ))
@@ -1008,7 +1018,12 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
         ) : (
           <div className="cards-three-grid" style={{ padding: '1rem' }}>
             {paginatedItems.map((item) => (
-              <div key={item.id} className="rrm-card" style={{ border: '1px solid var(--border)', borderRadius: '0px' }}>
+              <div
+                key={item.id}
+                onClick={() => setViewingItem(item)}
+                className="rrm-card"
+                style={{ border: '1px solid var(--border)', borderRadius: '0px', cursor: 'pointer' }}
+              >
                 <div style={{ display: 'flex', gap: '10px', padding: '0.75rem', borderBottom: '1px solid var(--border)' }}>
                   <img
                     src={item.image || FALLBACK_MENU_IMG}
@@ -1037,24 +1052,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                   <span className={item.isAvailable ? 'rrm-badge rrm-badge-valid' : 'rrm-badge rrm-badge-expired'}>
                     {item.isAvailable ? 'Available' : 'Hidden'}
                   </span>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <button type="button" onClick={() => setViewingItem(item)} className="rrm-btn-outline" style={{ padding: '3px 8px', fontSize: '0.7rem' }}>
-                      View
-                    </button>
-                    <button type="button" onClick={() => openEditDrawer(item)} className="rrm-btn-outline" style={{ padding: '3px 8px', fontSize: '0.7rem' }}>
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setItemToDelete(item);
-                      }}
-                      className="rrm-btn-outline"
-                      style={{ padding: '3px 8px', fontSize: '0.7rem', color: '#ef4444', borderColor: '#ef4444' }}
-                    >
-                      Delete
-                    </button>
-                  </div>
+                  {renderItemActions(item)}
                 </div>
               </div>
             ))}
@@ -1150,8 +1148,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
           style={{
             position: 'fixed',
             inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.55)',
-            backdropFilter: 'blur(2px)',
+            backgroundColor: 'rgba(15, 23, 42, 0.45)',
             zIndex: 1300,
             display: 'flex',
             justifyContent: 'flex-end',
@@ -1160,6 +1157,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
         >
           <form
             onSubmit={handleSaveForm}
+            noValidate
             onClick={(e) => e.stopPropagation()}
             style={{
               width: 'min(100vw, 480px)',
@@ -1233,6 +1231,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                     type="number"
                     step="0.01"
                     min="0"
+                    placeholder="e.g. 6.00"
                     value={formPrice}
                     onChange={(e) => {
                       setFormPrice(e.target.value);
@@ -1268,17 +1267,36 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, marginBottom: '4px' }}>
-                  Description
-                </label>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                  <label style={{ fontSize: '0.75rem', fontWeight: 600 }}>
+                    Description
+                  </label>
+                  <span style={{ fontSize: '0.7rem', color: formDescription.trim().length > 150 ? '#DC2626' : 'var(--muted-foreground)' }}>
+                    {formDescription.trim().length}/150
+                  </span>
+                </div>
                 <textarea
                   rows={3}
+                  maxLength={160}
                   value={formDescription}
-                  onChange={(e) => setFormDescription(e.target.value)}
+                  onChange={(e) => {
+                    setFormDescription(e.target.value);
+                    if (formErrors.description) setFormErrors((p) => ({ ...p, description: undefined }));
+                  }}
                   placeholder="Short description shown on the app menu..."
                   className="rrm-input"
-                  style={{ width: '100%', padding: '8px', resize: 'vertical' }}
+                  style={{
+                    width: '100%',
+                    padding: '8px',
+                    resize: 'vertical',
+                    borderColor: formErrors.description ? '#DC2626' : undefined,
+                  }}
                 />
+                {formErrors.description && (
+                  <span style={{ display: 'block', fontSize: '0.72rem', color: '#DC2626', fontWeight: 600, marginTop: '4px' }}>
+                    {formErrors.description}
+                  </span>
+                )}
               </div>
 
               <div>
@@ -1456,8 +1474,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
           style={{
             position: 'fixed',
             inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.55)',
-            backdropFilter: 'blur(2px)',
+            backgroundColor: 'rgba(15, 23, 42, 0.45)',
             zIndex: 1300,
             display: 'flex',
             justifyContent: 'flex-end',
