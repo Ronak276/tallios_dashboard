@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
-import type { AppMenuItem, MenuCategory, MenuCustomization, MenuMode } from '../../types';
+import type { AppMenuItem, LocationId, LocationInfo, MenuCategory, MenuCustomization, MenuMode } from '../../types';
 import { supabase } from '../../lib/supabase';
+import { getLocationName, resolveLocationId } from '../../lib/locationUtils';
 import {
   GIFT_AMOUNT_MODIFIER,
   GRIND_MODIFIER,
@@ -37,6 +38,10 @@ interface AppMenuTabProps {
   menuCategories?: MenuCategory[];
   categoriesTableReady?: boolean;
   isAdmin?: boolean;
+  assignedLocation?: string;
+  locations?: LocationInfo[];
+  selectedLocation?: LocationId | 'all';
+  onLocationChange?: (loc: LocationId | 'all') => void;
   onCreateCategory?: (cat: MenuCategory) => Promise<void>;
   onUpdateCategory?: (cat: MenuCategory) => Promise<void>;
   onDeleteCategory?: (id: string) => Promise<void>;
@@ -67,6 +72,10 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
   menuCategories = [],
   categoriesTableReady = true,
   isAdmin = true,
+  assignedLocation,
+  locations = [],
+  selectedLocation = 'all',
+  onLocationChange,
   onCreateCategory = async () => {},
   onUpdateCategory = async () => {},
   onDeleteCategory = async () => {},
@@ -93,6 +102,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
     name?: string;
     mode?: string;
     category?: string;
+    location?: string;
     price?: string;
     description?: string;
     image?: string;
@@ -126,6 +136,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
   const [formImage, setFormImage] = useState('');
   const [formMode, setFormMode] = useState<'' | MenuMode>('');
   const [formCategory, setFormCategory] = useState<string>('');
+  const [formLocationId, setFormLocationId] = useState<string>('');
   const [formPopular, setFormPopular] = useState(false);
   const [formAvailable, setFormAvailable] = useState(true);
   const [formModifiers, setFormModifiers] = useState<Record<string, boolean>>({
@@ -173,9 +184,21 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
     return effectiveCategories;
   }, [modeFilter, pickupCategories, shopCategories, effectiveCategories]);
 
+  const resolvedStaffLoc = useMemo(
+    () => resolveLocationId(assignedLocation, locations),
+    [assignedLocation, locations]
+  );
+
+  const effectiveLocation = !isAdmin && resolvedStaffLoc !== 'all' ? resolvedStaffLoc : selectedLocation;
+
+  const locationScopedItems = useMemo(() => {
+    if (effectiveLocation === 'all') return menuItems;
+    return menuItems.filter((item) => (item.locationId || 'loc-main') === effectiveLocation);
+  }, [menuItems, effectiveLocation]);
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return menuItems.filter((item) => {
+    return locationScopedItems.filter((item) => {
       const matchMode = modeFilter === 'all' || item.menuMode === modeFilter;
       const matchCat = categoryFilter === 'all' || item.category === categoryFilter;
       const matchAvail =
@@ -188,7 +211,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
         (categoryLabelMap[item.category] || item.category).toLowerCase().includes(q);
       return matchMode && matchCat && matchAvail && matchSearch;
     });
-  }, [menuItems, modeFilter, categoryFilter, availabilityFilter, searchQuery, categoryLabelMap]);
+  }, [locationScopedItems, modeFilter, categoryFilter, availabilityFilter, searchQuery, categoryLabelMap]);
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / itemsPerPage));
   const safePage = Math.min(currentPage, totalPages);
@@ -205,6 +228,13 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
     setFormImage('');
     setFormMode('');
     setFormCategory('');
+    setFormLocationId(
+      !isAdmin && resolvedStaffLoc !== 'all'
+        ? resolvedStaffLoc
+        : effectiveLocation !== 'all'
+          ? effectiveLocation
+          : ''
+    );
     setFormPopular(false);
     setFormAvailable(true);
     setFormModifiers({ size: false, milk: false, grind: false, amount: false });
@@ -222,6 +252,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
     setFormImage(item.image || '');
     setFormMode(item.menuMode);
     setFormCategory(item.category);
+    setFormLocationId(item.locationId || 'loc-main');
     setFormPopular(item.popular);
     setFormAvailable(item.isAvailable);
     const modIds = new Set((item.customizations || []).map((c) => c.id));
@@ -307,6 +338,16 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
     }
   };
 
+  const closeCategoryModal = () => {
+    setIsCatModalOpen(false);
+    setEditingCatId(null);
+    setEditingCatName('');
+    setNewCatName('');
+    setNewCatError(null);
+    setEditCatError(null);
+    setCatSearch('');
+  };
+
   const handleSaveCategoryRename = async (cat: MenuCategory) => {
     const validationError = validateCategoryName(editingCatName, editingCatMode, cat.id);
     if (validationError) {
@@ -377,11 +418,14 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
       name?: string;
       mode?: string;
       category?: string;
+      location?: string;
       price?: string;
       description?: string;
       image?: string;
     } = {};
     const cleanName = formName.trim();
+    const targetLocationId = !isAdmin && resolvedStaffLoc !== 'all' ? resolvedStaffLoc : formLocationId;
+
     if (!cleanName) {
       nextErrors.name = 'Item name is required.';
     } else if (cleanName.length < 2) {
@@ -390,16 +434,17 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
       nextErrors.name = 'Item name must be 60 characters or less.';
     } else if (!/[A-Za-z]/.test(cleanName) || !/^[A-Za-z0-9\s'&().,-]+$/.test(cleanName)) {
       nextErrors.name = 'Use valid letters/numbers without special symbols.';
-    } else if (formMode && formCategory) {
+    } else if (formMode && formCategory && targetLocationId) {
       const isDuplicate = menuItems.some(
         (m) =>
           m.id !== editingItem?.id &&
+          (m.locationId || 'loc-main') === targetLocationId &&
           m.menuMode === formMode &&
           m.category === formCategory &&
           m.name.trim().toLowerCase() === cleanName.toLowerCase()
       );
       if (isDuplicate) {
-        nextErrors.name = `An item named "${cleanName}" already exists in this category.`;
+        nextErrors.name = `An item named "${cleanName}" already exists in this category for this location.`;
       }
     }
 
@@ -408,6 +453,9 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
     }
     if (!formCategory) {
       nextErrors.category = 'Please select a category.';
+    }
+    if (!targetLocationId) {
+      nextErrors.location = 'Please select a location.';
     }
 
     const parsedPrice = Number.parseFloat(formPrice);
@@ -478,6 +526,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
           image: resolvedImage,
           menuMode: resolvedMode,
           category: formCategory,
+          locationId: targetLocationId,
           popular: formPopular,
           isAvailable: formAvailable,
           customizations,
@@ -491,6 +540,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
           image: resolvedImage,
           menuMode: resolvedMode,
           category: formCategory,
+          locationId: targetLocationId,
           popular: formPopular,
           isAvailable: formAvailable,
           customizations,
@@ -642,10 +692,10 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
     </div>
   );
 
-  const pickupCount = menuItems.filter((i) => i.menuMode === 'pickup').length;
-  const shopCount = menuItems.filter((i) => i.menuMode === 'shop').length;
-  const availableCount = menuItems.filter((i) => i.isAvailable).length;
-  const bestSellerCount = menuItems.filter((i) => i.popular).length;
+  const pickupCount = locationScopedItems.filter((i) => i.menuMode === 'pickup').length;
+  const shopCount = locationScopedItems.filter((i) => i.menuMode === 'shop').length;
+  const availableCount = locationScopedItems.filter((i) => i.isAvailable).length;
+  const bestSellerCount = locationScopedItems.filter((i) => i.popular).length;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem', width: '100%' }}>
@@ -693,7 +743,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
               Total Menu Items
             </span>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
-              <span style={{ fontSize: '1.5rem', fontWeight: 700, lineHeight: 1 }}>{menuItems.length}</span>
+              <span style={{ fontSize: '1.5rem', fontWeight: 700, lineHeight: 1 }}>{locationScopedItems.length}</span>
               <span style={{ fontSize: '0.6875rem', color: 'var(--muted-foreground)' }}>{pickupCount} pickup · {shopCount} shop</span>
             </div>
           </div>
@@ -729,7 +779,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
               Hidden / Sold Out
             </span>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
-              <span style={{ fontSize: '1.5rem', fontWeight: 700, lineHeight: 1 }}>{menuItems.length - availableCount}</span>
+              <span style={{ fontSize: '1.5rem', fontWeight: 700, lineHeight: 1 }}>{locationScopedItems.length - availableCount}</span>
               <span style={{ fontSize: '0.6875rem', color: 'var(--muted-foreground)' }}>Paused from app</span>
             </div>
           </div>
@@ -746,7 +796,10 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
               type="text"
               placeholder="Search item name, description..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
               className="rrm-input"
               style={{
                 width: '100%',
@@ -760,7 +813,10 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
             {searchQuery && (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
+                onClick={() => {
+                  setSearchQuery('');
+                  setCurrentPage(1);
+                }}
                 aria-label="Clear item search"
                 style={{
                   position: 'absolute',
@@ -782,12 +838,49 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
             )}
           </div>
 
+          {/* Location Filter (Admin) or Assigned Location Badge (Staff) */}
+          {isAdmin && onLocationChange ? (
+            <select
+              value={effectiveLocation}
+              onChange={(e) => {
+                onLocationChange(e.target.value as LocationId | 'all');
+                setCurrentPage(1);
+              }}
+              className="rrm-input"
+              style={{ height: '34px', fontSize: '0.78rem', fontWeight: 600, backgroundColor: 'var(--card)', minWidth: '165px' }}
+            >
+              <option value="all">All Locations</option>
+              {locations.map((loc) => (
+                <option key={loc.id} value={loc.id}>
+                  {loc.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span
+              style={{
+                height: '34px',
+                padding: '0 10px',
+                fontSize: '0.76rem',
+                fontWeight: 600,
+                border: '1px solid var(--border)',
+                backgroundColor: 'var(--muted)',
+                color: 'var(--foreground)',
+                display: 'inline-flex',
+                alignItems: 'center',
+              }}
+            >
+              {getLocationName(effectiveLocation, locations)}
+            </span>
+          )}
+
           {/* Mode Filter */}
           <select
             value={modeFilter}
             onChange={(e) => {
               setModeFilter(e.target.value as 'all' | MenuMode);
               setCategoryFilter('all');
+              setCurrentPage(1);
             }}
             className="rrm-input"
             style={{ height: '34px', fontSize: '0.78rem', fontWeight: 600, backgroundColor: 'var(--card)', cursor: 'pointer' }}
@@ -800,7 +893,10 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
           {/* Category Filter */}
           <select
             value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
+            onChange={(e) => {
+              setCategoryFilter(e.target.value);
+              setCurrentPage(1);
+            }}
             className="rrm-input"
             style={{ height: '34px', fontSize: '0.78rem', fontWeight: 600, backgroundColor: 'var(--card)', cursor: 'pointer', minWidth: '170px' }}
           >
@@ -815,7 +911,10 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
           {/* Availability Filter */}
           <select
             value={availabilityFilter}
-            onChange={(e) => setAvailabilityFilter(e.target.value as 'all' | 'available' | 'hidden')}
+            onChange={(e) => {
+              setAvailabilityFilter(e.target.value as 'all' | 'available' | 'hidden');
+              setCurrentPage(1);
+            }}
             className="rrm-input"
             style={{ height: '34px', fontSize: '0.78rem', fontWeight: 600, backgroundColor: 'var(--card)', cursor: 'pointer' }}
           >
@@ -907,7 +1006,8 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                 <tr>
                   <th style={{ minWidth: '240px' }}>Item</th>
                   <th style={{ width: '115px' }}>Section</th>
-                  <th style={{ width: '175px' }}>Category</th>
+                  <th style={{ width: '165px' }}>Category</th>
+                  <th style={{ width: '165px' }}>Location</th>
                   <th style={{ width: '85px', textAlign: 'right' }}>Price</th>
                   <th style={{ width: '140px' }}>Customizations</th>
                   <th style={{ width: '115px', textAlign: 'center' }}>Featured</th>
@@ -918,7 +1018,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
               <tbody>
                 {filteredItems.length === 0 ? (
                   <tr>
-                    <td colSpan={8} style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--muted-foreground)' }}>
+                    <td colSpan={9} style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--muted-foreground)' }}>
                       No menu items match your current filters.
                     </td>
                   </tr>
@@ -976,6 +1076,10 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
 
                       <td style={{ whiteSpace: 'nowrap', fontSize: '0.75rem', color: 'var(--foreground)' }}>
                         {categoryLabelMap[item.category] || item.category}
+                      </td>
+
+                      <td style={{ whiteSpace: 'nowrap', fontSize: '0.74rem', color: 'var(--muted-foreground)' }}>
+                        {getLocationName(item.locationId || 'loc-main', locations)}
                       </td>
 
                       <td style={{ textAlign: 'right', fontWeight: 700, fontSize: '0.8125rem', whiteSpace: 'nowrap' }}>
@@ -1067,7 +1171,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                       <span style={{ fontWeight: 700, fontSize: '0.85rem', color: '#1C2C60' }}>{money.format(item.price)}</span>
                     </div>
                     <div style={{ fontSize: '0.7rem', color: 'var(--muted-foreground)', marginTop: '2px' }}>
-                      {categoryLabelMap[item.category] || item.category}
+                      {categoryLabelMap[item.category] || item.category} &bull; {getLocationName(item.locationId || 'loc-main', locations)}
                     </div>
                   </div>
                 </div>
@@ -1310,6 +1414,45 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                   <span style={{ display: 'block', fontSize: '0.72rem', color: '#DC2626', fontWeight: 600, marginTop: '4px' }}>
                     {formErrors.category}
                   </span>
+                )}
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, marginBottom: '4px' }}>
+                  Location *
+                </label>
+                {isAdmin ? (
+                  <>
+                    <select
+                      value={formLocationId}
+                      onChange={(e) => {
+                        setFormLocationId(e.target.value);
+                        if (formErrors.location) setFormErrors((p) => ({ ...p, location: undefined }));
+                      }}
+                      className="rrm-input"
+                      style={{ width: '100%', borderColor: formErrors.location ? '#DC2626' : undefined }}
+                    >
+                      <option value="">Select location...</option>
+                      {locations.map((loc) => (
+                        <option key={loc.id} value={loc.id}>
+                          {loc.name}
+                        </option>
+                      ))}
+                    </select>
+                    {formErrors.location && (
+                      <span style={{ display: 'block', fontSize: '0.72rem', color: '#DC2626', fontWeight: 600, marginTop: '4px' }}>
+                        {formErrors.location}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <input
+                    type="text"
+                    readOnly
+                    value={getLocationName(resolvedStaffLoc, locations)}
+                    className="rrm-input"
+                    style={{ width: '100%', backgroundColor: 'var(--muted)', color: 'var(--muted-foreground)', cursor: 'not-allowed' }}
+                  />
                 )}
               </div>
 
@@ -1593,6 +1736,9 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                     <span style={{ fontSize: '0.7rem', fontWeight: 600, padding: '2px 8px', border: '1px solid var(--border)', backgroundColor: 'var(--background)' }}>
                       {categoryLabelMap[viewingItem.category] || viewingItem.category}
                     </span>
+                    <span style={{ fontSize: '0.7rem', fontWeight: 600, padding: '2px 8px', border: '1px solid var(--border)', backgroundColor: 'var(--muted)', color: 'var(--foreground)' }}>
+                      {getLocationName(viewingItem.locationId || 'loc-main', locations)}
+                    </span>
                     <span className={viewingItem.isAvailable ? 'rrm-badge rrm-badge-valid' : 'rrm-badge rrm-badge-expired'}>
                       {viewingItem.isAvailable ? 'Available' : 'Hidden'}
                     </span>
@@ -1762,7 +1908,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
             justifyContent: 'center',
             padding: '1rem',
           }}
-          onClick={() => setIsCatModalOpen(false)}
+          onClick={closeCategoryModal}
         >
           <div
             style={{
@@ -1786,7 +1932,7 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                   Global categories shared across all locations
                 </p>
               </div>
-              <button type="button" onClick={() => setIsCatModalOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted-foreground)' }}>
+              <button type="button" onClick={closeCategoryModal} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted-foreground)' }}>
                 <X size={18} />
               </button>
             </div>
@@ -2002,8 +2148,18 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                                     <span style={{ fontSize: '0.79rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                       {cat.name}
                                     </span>
-                                    <span style={{ fontSize: '0.7rem', color: 'var(--muted-foreground)', flexShrink: 0 }}>
-                                      ({count})
+                                    <span
+                                      style={{
+                                        fontSize: '0.67rem',
+                                        fontWeight: 600,
+                                        color: 'var(--muted-foreground)',
+                                        backgroundColor: 'var(--muted)',
+                                        border: '1px solid var(--border)',
+                                        padding: '1px 6px',
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      {count} {count === 1 ? 'item' : 'items'}
                                     </span>
                                   </div>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
@@ -2026,7 +2182,17 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                                       disabled={isSavingCat}
                                       onClick={() => handleRequestRemoveCategory(cat)}
                                       className="rrm-btn-outline"
-                                      style={{ height: '26px', padding: '0 6px', display: 'inline-flex', alignItems: 'center', color: '#DC2626', borderColor: '#FECACA', fontSize: '0.7rem' }}
+                                      style={{
+                                        height: '26px',
+                                        padding: '0 6px',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        color: '#DC2626',
+                                        borderColor: count > 0 ? 'var(--border)' : '#FECACA',
+                                        opacity: count > 0 ? 0.4 : 1,
+                                        cursor: count > 0 ? 'not-allowed' : 'pointer',
+                                        fontSize: '0.7rem',
+                                      }}
                                       title={count > 0 ? 'Remove items from this category first' : 'Delete Category'}
                                     >
                                       <Trash2 size={11} />
@@ -2042,6 +2208,17 @@ export const AppMenuTab: React.FC<AppMenuTabProps> = ({
                   </div>
                 );
               })}
+            </div>
+
+            <div style={{ padding: '0.65rem 1.25rem', borderTop: '1px solid var(--border)', display: 'flex', justifyContent: 'flex-end', backgroundColor: 'var(--muted)' }}>
+              <button
+                type="button"
+                onClick={closeCategoryModal}
+                className="rrm-btn-outline"
+                style={{ height: '30px', padding: '0 14px', fontSize: '0.76rem', fontWeight: 600 }}
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>

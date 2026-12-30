@@ -175,6 +175,7 @@ export interface AppMenuItem {
   image: string;
   menuMode: MenuMode;
   category: string;
+  locationId?: LocationId;
   popular: boolean;
   isAvailable: boolean;
   customizations: MenuCustomization[];
